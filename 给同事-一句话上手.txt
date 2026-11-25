@@ -1,0 +1,18 @@
+给同事 · 一句话上手
+（璇玑工作台源码包）
+
+打开这个包，先看根目录的「打包说明.txt」，然后按这三步跑起来：
+
+1) 装 Node 20 以上
+2) npm install
+3) 把 .env.example 复制成 .env，填上你自己的 AI Key，然后 npm run dev
+
+跑起来后：前端 http://localhost:8001，AI 代理 http://127.0.0.1:8787
+
+两点说明：
+- 包里没有 node_modules，也没有真实密钥，都要自己装、自己配。
+- 数据存在浏览器本地，打开是空环境 + 一个内置的只读示例项目，这是正常的。
+
+技术同事建议先看这两处：
+- src/lib/sample.ts                       内置示例项目与示例成员
+- src/pages/TeamPage/TeamBoardPage.tsx    团队工作台（最近改动最多）

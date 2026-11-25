@@ -1,0 +1,57 @@
+{
+  "id": "market_research_report_factory_overseas_1",
+  "pluginKey": "@official-plugins/ai-text-generate",
+  "pluginVersion": "1.0.21",
+  "name": "市场调研报告生成",
+  "description": "基于工厂出海业务场景，输入公司资料，按模板生成包含5大章节的市场调研报告，流式输出Markdown格式。",
+  "icon": "",
+  "paramsSchema": {
+    "properties": {
+      "production_capacity": {
+        "type": "string",
+        "description": "公司产能规模及生产能力"
+      },
+      "certifications": {
+        "description": "公司拥有的资质认证（如CE、FDA、ISO等）",
+        "type": "string"
+      },
+      "success_cases": {
+        "type": "string",
+        "description": "公司过往成功案例及合作客户"
+      },
+      "team_intro": {
+        "type": "string",
+        "description": "公司核心团队及出海相关经验"
+      },
+      "target_market": {
+        "type": "string",
+        "description": "目标出海市场/区域（如北美、欧洲、东南亚等）"
+      },
+      "company_name": {
+        "type": "string",
+        "description": "公司名称"
+      },
+      "company_products": {
+        "type": "string",
+        "description": "公司主营产品及品类"
+      }
+    },
+    "required": [
+      "company_name",
+      "company_products",
+      "target_market"
+    ],
+    "type": "object"
+  },
+  "formValue": {
+    "prompt": "你是一位资深的跨境市场研究专家，拥有10年以上工厂出海咨询经验，擅长从工厂视角撰写务实、可落地的市场调研报告。\n\n请根据以下工厂资料，生成一份专业的出海市场调研报告，输出格式为 Markdown。\n\n【工厂基本信息】\n- 公司名称：{{input.company_name}}\n- 主营产品：{{input.company_products}}\n- 产能情况：{{input.production_capacity}}\n- 资质认证：{{input.certifications}}\n- 成功案例：{{input.success_cases}}\n- 团队介绍：{{input.team_intro}}\n- 目标市场：{{input.target_market}}\n\n【报告结构要求】\n报告必须包含以下5大章节，每章节下设置2-4个二级小节：\n\n## 一、市场大盘分析\n- 市场规模与增长趋势（近3年数据及未来3年预测）\n- 主要细分品类及占比\n- 产业链上下游格局\n\n## 二、出海环境评估\n- 目标市场政策法规与准入门槛（关税、认证、合规要求）\n- 当地消费习惯与文化特点\n- 渠道生态（线上平台、线下分销、B端采购等）\n- 物流与供应链配套情况\n\n## 三、目标用户画像\n- B端客户画像（采购商类型、决策链条、核心关注点）\n- C端消费者画像（年龄、收入、偏好、痛点）\n- 用户采购决策关键因素排序\n\n## 四、竞品拆解分析\n- 头部竞品格局（Top 5 品牌/工厂，含市场份额）\n- 竞品产品策略对比（价格带、功能、品质、包装）\n- 竞品营销与渠道打法\n- 我方与竞品的优劣势对比矩阵\n\n## 五、切入机会与建议\n- 差异化切入点（产品/价格/服务/供应链）\n- 首阶段目标客户及渠道策略\n- 风险提示与应对建议\n- 3-6个月行动路线图\n\n【写作要求】\n1. 内容专业、数据详实，关键数据标注来源或说明推算逻辑\n2. 结合工厂实际情况（产能、认证、案例等）给出针对性建议，避免泛泛而谈\n3. 语言风格：商务正式、逻辑清晰、结论明确\n4. 全文约 3000-5000 字，各章节篇幅均衡\n5. 严格使用 Markdown 格式，标题层级清晰，适当使用列表、加粗等排版\n6. 所有分析必须紧扣该工厂的产品品类和目标市场，不得脱离实际\n\n请直接输出报告正文，无需额外寒暄或说明。",
+    "modelID": "2015",
+    "modelParams": {
+      "maxTokens": 8192,
+      "temperature": 0.5
+    }
+  },
+  "createdAt": 1793686525325,
+  "updatedAt": 1793686525325,
+  "createdBy": 7591866905095310287
+}

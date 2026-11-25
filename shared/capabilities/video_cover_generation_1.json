@@ -1,0 +1,36 @@
+{
+  "id": "video_cover_generation_1",
+  "pluginKey": "@official-plugins/ai-text-generate",
+  "pluginVersion": "1.0.21",
+  "name": "视频封面生成",
+  "description": "根据视频选题/内容描述和目标平台，生成包含主标题、副标题、hook文案及视觉建议（风格、配色、构图、元素）的封面方案，流式输出Markdown格式。",
+  "icon": "",
+  "paramsSchema": {
+    "type": "object",
+    "properties": {
+      "video_topic": {
+        "type": "string",
+        "description": "视频选题或内容描述"
+      },
+      "target_platform": {
+        "type": "string",
+        "description": "目标发布平台（如抖音、B站、小红书、视频号等）"
+      }
+    },
+    "required": [
+      "video_topic",
+      "target_platform"
+    ]
+  },
+  "formValue": {
+    "modelID": "2015",
+    "modelParams": {
+      "maxTokens": 8192,
+      "temperature": 0.5
+    },
+    "prompt": "你是一位资深的视频封面设计专家，精通各大短视频平台的流量逻辑和用户心理，擅长打造高点击率的视频封面方案。\n\n请根据以下视频信息，生成一套完整的视频封面方案：\n\n**视频选题/内容描述：**\n{{input.video_topic}}\n\n**目标平台：**\n{{input.target_platform}}\n\n请输出以下内容（使用Markdown格式）：\n\n## 📝 文案方案\n\n### 主标题（1个）\n- 字数控制在8-15字之间\n- 直击痛点或制造悬念，一眼抓住眼球\n- 符合{{input.target_platform}}平台的语言风格\n\n### 副标题（1个）\n- 字数控制在10-20字之间\n- 补充说明视频核心价值或内容亮点\n- 与主标题形成信息互补\n\n### Hook文案（2-3个备选）\n- 每个5-10字，短小精悍\n- 激发好奇心或紧迫感\n- 可用于封面角标或贴纸\n\n## 🎨 视觉建议\n\n### 整体风格\n- 明确的风格定位（如：科技感、治愈系、复古风、卡通可爱、高级简约等）\n- 说明为什么该风格适合{{input.target_platform}}和本选题\n\n### 配色方案\n- 主色调：1-2种核心颜色\n- 辅助色：2-3种搭配颜色\n- 文字颜色：确保高对比度和可读性\n- 结合选题情绪和平台特性说明配色理由\n\n### 构图建议\n- 主体位置：人物/物品在画面中的位置\n- 文字排版：主标题、副标题的摆放位置和层级\n- 视觉重心：引导用户视线的焦点设计\n- 考虑{{input.target_platform}}的封面尺寸比例\n\n### 元素建议\n- 必备元素：必须出现在封面上的核心视觉元素\n- 加分元素：提升点击率的装饰性元素或贴纸\n- 避雷提醒：该选题和平台应避免的视觉雷区\n\n---\n\n**输出要求：**\n1. 严格按照上述结构输出，使用清晰的Markdown标题和列表\n2. 所有建议需结合{{input.target_platform}}的平台特性和用户画像\n3. 文案要接地气、有网感，避免过于官方或生硬\n4. 视觉建议要具体可执行，不要空泛描述\n5. 整体方案需突出差异化，让封面在信息流中脱颖而出"
+  },
+  "createdAt": 1793686523252,
+  "updatedAt": 1793686523252,
+  "createdBy": 7591866905095310287
+}

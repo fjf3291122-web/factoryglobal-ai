@@ -1,0 +1,43 @@
+璇玑工作台 · 源码包说明
+打包时间：2026-11-17
+用途：同事对接（本地运行 + 看代码）
+
+一、这是什么
+前端工程：Vite + React + TypeScript，项目和文字数据存浏览器 localStorage。
+图片、视频、Word、PDF 等原件由本机 Node 服务流式保存到 D:\工厂出海储存，页面只保存文件引用。
+2026-11-18 本机适配：AI 能力走本机 Codex ChatGPT 登录，接口由 server/ai-proxy.mjs 与官方 App Server 提供。端口由端口中心登记在 .codex-ports.json。
+
+二、怎么跑起来
+1) 装 Node 20 以上（开发机用的是 22）
+2) npm install
+3) 在本机 Codex 中登录 ChatGPT，用 codex login status 检查；无需填写 AI Key
+4) npm run dev —— 打开输出的地址；本机已有前端 http://127.0.0.1:30126，保留并复用原有进程
+5) 类型检查：npm run typecheck
+
+三、包内目录
+- src/pages/      各板块页面（01 市场调研、02 品牌定位、03/04 内容、团队工作台、资产库、素材库、帮助中心等）
+- src/lib/        业务与数据逻辑（projects / tasks / sample / help 等）
+- src/components/ 通用组件（含 ui 基础组件）
+- server/         ai-proxy.mjs、codex-client.mjs 与 file-storage.mjs，复用 Codex 登录并提供本机文件存储接口
+- scripts/        dev.mjs 启动脚本
+- shared/         前后端共用类型
+- 顶层 md        交接说明 / 工作台对接清单 / AGENTS.md / 规范文档（v4.2–v4.5）
+
+四、没打进去的东西（故意的）
+- node_modules（520 MB，同事 npm install 即可）
+- 日志：*.log、logs/
+- 历史备份目录：.backup-*
+- .env（里面有真实密钥，已剔除，只给 .env.example）
+- doc-fetch-resources、draft_* 等临时抓取/草稿目录
+
+五、需要知道的现状
+- 示例项目「咖啡机出海」是代码内置的只读样例（src/lib/sample.ts，项目 id: sample_demo_project），
+  4 位示例成员（厉娜、许飞、奶娃、奶浓）同样是内置只读。
+- 原先"每台新机器自动种一条五金示例项目"的逻辑已删除，空环境现在是真的空。
+- 项目/任务数据只存在本机浏览器，换设备看不到，也没有后端数据库。
+- 类型检查用 npm run typecheck，Codex 协议模拟测试用 node --test server/codex-client.test.mjs。
+
+六、对接时最值得先看的三处
+1) src/lib/sample.ts        示例项目与示例成员的内置数据
+2) src/pages/TeamPage/TeamBoardPage.tsx  团队工作台（整卡可点、筛选、示例卡合并）
+3) src/lib/help.ts          「关于璇玑」等帮助页文案（含定名解释五段）

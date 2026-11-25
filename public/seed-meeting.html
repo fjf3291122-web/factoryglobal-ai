@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>写入测试台账</title>
+<style>
+  body{font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;padding:28px;max-width:680px;color:#111}
+  h2{font-size:19px;margin:0 0 10px}
+  p{font-size:13px;line-height:1.8;color:#444;margin:6px 0}
+  .box{border:1px solid #e5e5e5;border-radius:10px;padding:14px 16px;background:#fafafa;margin-top:12px}
+  .ok{color:#15803d;font-weight:600}
+  .err{color:#b91c1c;font-weight:600}
+  a.btn{display:inline-block;margin-top:12px;padding:8px 14px;border-radius:8px;background:#111;color:#fff;font-size:13px;text-decoration:none}
+  button{margin-top:12px;padding:6px 12px;border:1px solid #d4d4d4;border-radius:6px;background:#fff;cursor:pointer;font-size:13px}
+</style>
+</head>
+<body>
+<h2 id="title">正在检查这个浏览器里的数据…</h2>
+<div class="box" id="detail"></div>
+<div class="box" id="boxLink" style="display:none;background:#fff">
+  <a class="btn" id="link" href="/">打开需求与会议台账</a>
+  <br>
+  <button id="undo" style="display:none">撤销这条测试记录</button>
+</div>
+<script>
+(function () {
+  var KEY = '__miaoda___global____:factory_oversea_projects';
+  var BK = KEY + '.seed_backup';
+  var titleEl = document.getElementById('title');
+  var detail = document.getElementById('detail');
+  var boxLink = document.getElementById('boxLink');
+  var link = document.getElementById('link');
+  var undo = document.getElementById('undo');
+
+  function today() {
+    var dt = new Date();
+    return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
+  }
+
+  try {
+    var raw = localStorage.getItem(KEY);
+    if (!raw) {
+      document.title = 'NO_KEY';
+      titleEl.textContent = '这个浏览器里还没有项目数据';
+      detail.innerHTML = '<p>说明你现在打开的这个浏览器是空的，工作台数据在另一个浏览器里。</p>';
+      return;
+    }
+    var arr = JSON.parse(raw);
+    if (!Array.isArray(arr) || arr.length === 0) {
+      document.title = 'EMPTY';
+      titleEl.textContent = '项目列表为空';
+      return;
+    }
+    var bad = arr.filter(function (p) { return !p || typeof p !== 'object' || !p.id || !p.modules; })[0];
+    if (bad) {
+      document.title = 'SHAPE_UNKNOWN';
+      titleEl.textContent = '数据结构与预期不同，已停止写入';
+      detail.innerHTML = '<p>为避免损坏数据，本页没有改动任何内容。</p>';
+      return;
+    }
+
+    var idx = -1;
+    for (var i = 0; i < arr.length; i++) {
+      if (/测试/.test(arr[i].name || '')) { idx = i; break; }
+    }
+    if (idx < 0) idx = 0;
+    var p = arr[idx];
+
+    p.auxiliary = p.auxiliary || { meetings: [], changes: [] };
+    p.auxiliary.meetings = p.auxiliary.meetings || [];
+
+    var exists = false;
+    for (var j = 0; j < p.auxiliary.meetings.length; j++) {
+      var m = p.auxiliary.meetings[j];
+      if (m && m.values && m.values.title === '【测试】台账录入验证') { exists = true; break; }
+    }
+
+    if (!exists) {
+      localStorage.setItem(BK, raw);
+      var now = Date.now();
+      p.auxiliary.meetings.unshift({
+        id: 'rec_seed_' + now,
+        createdAt: now,
+        values: {
+          title: '【测试】台账录入验证',
+          date: today(),
+          attendees: '我',
+          agenda: '在这个浏览器里验证台账录入与保存',
+          conclusion: '写入成功，打开台账页即可看到',
+          todos: ''
+        },
+        files: [],
+        origin: 'auxiliary'
+      });
+      localStorage.setItem(KEY, JSON.stringify(arr));
+    }
+
+    document.title = 'OK|' + (p.name || '未命名') + '|' + p.auxiliary.meetings.length + '|' + (exists ? 'exists' : 'new');
+    titleEl.innerHTML = exists ? '<span class="ok">这条测试记录已经在</span>' : '<span class="ok">已写入一条测试会议</span>';
+    detail.innerHTML =
+      '<p>这个浏览器里的项目：' + arr.map(function (x) { return x.name; }).join('、') + '</p>' +
+      '<p>写入的项目：<b>' + (p.name || '未命名') + '</b>，会议条数：<b>' + p.auxiliary.meetings.length + '</b></p>' +
+      '<p>' + (exists ? '没有重复写入。' : '点下面的按钮打开台账，第一条就是它。') + '</p>';
+
+    link.href = '/projects/' + p.id + '/meeting-log';
+    boxLink.style.display = 'block';
+
+    if (localStorage.getItem(BK)) {
+      undo.style.display = 'inline-block';
+      undo.onclick = function () {
+        localStorage.setItem(KEY, localStorage.getItem(BK));
+        localStorage.removeItem(BK);
+        titleEl.textContent = '已撤销，刷新台账页即可';
+        document.title = 'UNDONE';
+        undo.style.display = 'none';
+      };
+    }
+  } catch (e) {
+    document.title = 'ERR|' + e.message;
+    titleEl.innerHTML = '<span class="err">执行出错，已停止</span>';
+    detail.innerHTML = '<p>' + e.message + '</p>';
+  }
+})();
+</script>
+</body>
+</html>

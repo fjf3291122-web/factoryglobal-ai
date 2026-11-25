@@ -1,0 +1,33 @@
+{
+  "id": "multilingual_localization_translation_1",
+  "pluginKey": "@official-plugins/ai-translate",
+  "pluginVersion": "1.0.11",
+  "name": "多语言本地化翻译",
+  "description": "输入原文内容和目标语种，输出贴合目标受众语言习惯与文化背景的本地化翻译结果（非直译，重新创作式翻译），流式输出。",
+  "icon": "",
+  "paramsSchema": {
+    "type": "object",
+    "properties": {
+      "source_content": {
+        "type": "string",
+        "description": "待翻译的原文内容"
+      },
+      "target_language": {
+        "type": "string",
+        "description": "目标语言，支持：英语(en)、简体中文(zh-CN)、繁体中文(zh-TW)、西班牙语(es)、阿拉伯语(ar)、印地语(hi)、葡萄牙语(pt)、孟加拉语(bn)、日语(ja)、韩语(ko)、俄语(ru)、德语(de)"
+      }
+    },
+    "required": [
+      "source_content",
+      "target_language"
+    ]
+  },
+  "formValue": {
+    "content": "{{input.source_content}}",
+    "targetLanguage": "{{input.target_language}}",
+    "requirement": "请进行深度本地化翻译，而非字面直译。要求：1. 深入理解原文的核心含义、情感基调和表达意图；2. 根据目标语言的文化背景、语言习惯和表达习惯进行重新创作式翻译；3. 确保译文自然流畅，符合母语使用者的阅读感受，避免翻译腔；4. 保留原文的信息完整性和情感色彩；5. 适当调整句式结构和表达方式，使译文在目标语言环境中更具可读性和感染力；6. 对于文化相关的隐喻、习语、典故，采用目标文化中对等或近似的表达进行转换。"
+  },
+  "createdAt": 1793686530365,
+  "updatedAt": 1793686530365,
+  "createdBy": 7591866905095310287
+}
