@@ -11,6 +11,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CodexClient } from './codex-client.mjs';
+import { mayReadOssContent, openOssMaterial, readOssMaterials, uploadOssMaterial } from './oss-materials.mjs';
+import { pipeline } from 'node:stream/promises';
 import { createReadStream } from 'node:fs';
 import { getFileStorageInfo, getStoredFile, saveUpload } from './file-storage.mjs';
 
@@ -18,8 +20,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 
 /** 极简 .env 解析（不引入额外依赖），并容忍 UTF-8 BOM */
-function loadEnv() {
-  const envFile = path.join(ROOT, '.env');
+function loadEnv(filename = '.env') {
+  const envFile = path.join(ROOT, filename);
   const result = {};
   if (!fs.existsSync(envFile)) return result;
   const raw = fs.readFileSync(envFile, 'utf8').replace(/^\uFEFF/, '');
@@ -48,8 +50,10 @@ function refreshEnv() {
 }
 
 const ports = JSON.parse(fs.readFileSync(path.join(ROOT, '.codex-ports.json'), 'utf8').replace(/^\uFEFF/, ''));
-const service = ports.services.filter((item) => item.name.startsWith('codex-ai')).at(-1);
-if (!service?.port || !service.registrationId) throw new Error('请先通过端口中心登记 codex-ai 服务，并写入 .codex-ports.json');
+const ossOnly = process.argv.includes('--oss-only');
+const service = ossOnly ? ports.services.filter((item) => /^oss-materials(?:-v\d+)?$/.test(item.name)).at(-1)
+  : ports.services.filter((item) => item.name.startsWith('codex-ai')).at(-1);
+if (!service?.port || !service.registrationId) throw new Error('请先通过端口中心登记后端服务，并写入 .codex-ports.json');
 const PORT = service.port;
 const allowedOrigins = new Set(ports.services.filter((item) => item.category === 'frontend').flatMap((item) => [
   `http://127.0.0.1:${item.port}`, `http://localhost:${item.port}`,
@@ -173,10 +177,62 @@ const server = http.createServer(async (req, res) => {
   if (origin) res.setHeader('Access-Control-Allow-Origin', origin);
   res.setHeader('Vary', 'Origin');
   res.setHeader('Access-Control-Allow-Methods', 'POST, GET, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-File-Name, X-File-Kind, X-Project-Id');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-File-Name, X-File-Kind, X-Project-Id, Range');
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
     res.end();
+    return;
+  }
+
+  const ossUpload = url.pathname === '/api/oss/upload';
+  const ossContent = url.pathname === '/api/oss/content';
+  if (ossUpload || ossContent || url.pathname === '/api/oss/materials' || url.pathname === '/api/oss/material-url') {
+    res.setHeader('Cache-Control', 'no-store');
+    const method = ossUpload ? 'POST' : 'GET';
+    if (req.method !== method) {
+      res.setHeader('Allow', method + ', OPTIONS');
+      json(res, 405, { error: '此请求方式不适用于当前 OSS 接口。' });
+      return;
+    }
+    try {
+      const settings = loadEnv();
+      for (const source of [loadEnv('.env.oss.local'), process.env]) {
+        for (const [name, value] of Object.entries(source)) {
+          if (name.startsWith('OSS_') && value?.trim()) settings[name] = value.trim();
+        }
+      }
+      if (ossContent) {
+        res.setHeader('Vary', 'Origin, Referer, Sec-Fetch-Site');
+        if (!mayReadOssContent(req.headers, allowedOrigins)) {
+          json(res, 403, { error: '仅允许本机工作台访问素材。' });
+          return;
+        }
+        res.setHeader('Cross-Origin-Resource-Policy', req.headers.origin || req.headers.referer ? 'cross-origin' : 'same-site');
+        res.setHeader('Access-Control-Expose-Headers', 'Accept-Ranges, Content-Length, Content-Range, Content-Disposition');
+        const result = await openOssMaterial(url, settings, req.headers.range);
+        if (!result.stream) {
+          json(res, result.status, result.body);
+          return;
+        }
+        if (res.destroyed) {
+          result.stream.destroy();
+          return;
+        }
+        res.writeHead(result.status, result.headers);
+        // Disconnects on either side terminate the paired stream without buffering media.
+        await pipeline(result.stream, res).catch(() => res.destroy());
+        return;
+      }
+      const result = ossUpload ? await uploadOssMaterial(req, settings) : await readOssMaterials(url, settings);
+      json(res, result.status, result.body);
+    } catch {
+      json(res, 503, { code: 'OSS_SETTINGS_UNAVAILABLE', error: '无法读取本机 OSS 设置，请检查配置文件。' });
+    }
+    return;
+  }
+
+  if (ossOnly) {
+    json(res, 404, { error: '未知的 OSS 接口。' });
     return;
   }
 

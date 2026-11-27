@@ -27,7 +27,7 @@
 - node_modules（520 MB，同事 npm install 即可）
 - 日志：*.log、logs/
 - 历史备份目录：.backup-*
-- .env（里面有真实密钥，已剔除，只给 .env.example）
+- 本机配置 .env、.env.*.local（可能含访问密钥，分发时仅包含 .env.example）
 - doc-fetch-resources、draft_* 等临时抓取/草稿目录
 
 五、需要知道的现状

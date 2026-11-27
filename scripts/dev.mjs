@@ -40,9 +40,11 @@ function launch(name, args) {
 
 const old = fs.existsSync(PORT_FILE) ? JSON.parse(fs.readFileSync(PORT_FILE, 'utf8').replace(/^\uFEFF/, '')) : { version: 1, project: ROOT, services: [] };
 const backendName = old.services.filter((service) => service.name.startsWith('codex-ai')).at(-1)?.name || 'codex-ai';
-const requested = [
+const ossService = { name: 'oss-materials-v4', purpose: '璇玑素材库 OSS 上传、流式预览与下载', category: 'backend' };
+const requested = process.argv.includes('--oss-only') ? [ossService] : [
   { name: 'frontend-preview', purpose: '璇玑工作台可视化预览', category: 'frontend' },
   { name: backendName, purpose: '璇玑工作台本机Codex登录AI服务', category: 'backend' },
+  ossService,
 ];
 for (const service of requested) {
   console.log('[端口中心] 核对 ' + service.name + ' 的登记与归属...');
@@ -76,6 +78,7 @@ for (const service of requested) {
   const args = service.category === 'frontend'
     ? [path.join(ROOT, 'node_modules/vite/bin/vite.js'), '--host', '127.0.0.1', '--port', String(service.port), '--strictPort']
     : [path.join(ROOT, 'server/ai-proxy.mjs')];
+  if (service.name === ossService.name) args.push('--oss-only');
   record.pid = launch(service.name, args);
   record.startedAt = new Date().toISOString();
   console.log('[' + service.name + '] 已启动 PID=' + record.pid + '：' + record.url);

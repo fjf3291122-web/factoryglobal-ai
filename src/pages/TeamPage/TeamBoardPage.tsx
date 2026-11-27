@@ -122,6 +122,13 @@ export default function TeamBoardPage() {
     toast.success('成员与目标日期已保存');
   };
 
+  const exportForSharing = () => {
+    const payload = { projects: projects.map((p) => ({ id: p.id, name: p.name, memberIds: p.memberIds || [] })), members: members.filter((m) => !m.isSample).map(({ id, name }) => ({ id, name })), tasks: listTasks() };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a'); link.href = url; link.download = '团队共享迁移.json'; link.click(); URL.revokeObjectURL(url);
+  };
+
   const currentManageProject = projects.find((p) => p.id === manageId);
 
   return (
@@ -141,6 +148,7 @@ export default function TeamBoardPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" onClick={exportForSharing}>导出共享迁移文件</Button>
           <Button variant="outline" size="sm" className="gap-1.5" onClick={() => setMembersOpen(true)}>
             <Users className="size-4" />
             成员名册
@@ -515,8 +523,7 @@ export default function TeamBoardPage() {
       <div className="rounded-xl border border-border/60 bg-muted/20 p-3 flex items-start gap-2">
         <Copy className="size-3.5 text-muted-foreground shrink-0 mt-0.5" />
         <p className="text-[11px] text-muted-foreground leading-relaxed">
-          这套团队工作台是单机版：项目、成员、任务都存你本机浏览器。要多人实时共用同一份数据，
-          得接后端或接飞书多维表格（第二刀），这一版先把「看什么、记什么」定下来。
+          这里仍是本机版。需要多人协同时，使用「导出共享迁移文件」导出项目名称、成员和任务，再由管理员在共享入口导入；本机原数据不会被删除。
         </p>
       </div>
     </div>

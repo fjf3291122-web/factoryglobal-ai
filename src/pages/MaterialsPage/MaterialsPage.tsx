@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { NavLink } from 'react-router-dom';
+import { NavLink, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   BadgeCheck,
@@ -25,6 +25,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import OssMaterials from './OssMaterials';
 import {
   MATERIAL_KINDS,
   MATERIAL_LICENSES,
@@ -296,6 +298,39 @@ function MaterialForm({
 }
 
 export default function MaterialsPage() {
+  const [params, setParams] = useSearchParams();
+  const source = params.get('source') === 'oss' ? 'oss' : 'local';
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center gap-2 text-sm">
+        <NavLink to="/" className="text-muted-foreground hover:text-foreground">工作台概况</NavLink>
+        <span className="text-muted-foreground">/</span>
+        <span>素材库</span>
+      </div>
+      <div className="flex items-center gap-3">
+        <div className="size-9 rounded-lg bg-primary/10 text-primary flex items-center justify-center">
+          <Images className="size-5" />
+        </div>
+        <h1 className="text-2xl font-bold">素材库</h1>
+      </div>
+      <Tabs value={source} onValueChange={value => setParams(current => {
+        const next = new URLSearchParams(current);
+        if (value === 'oss') next.set('source', value);
+        else next.delete('source');
+        return next;
+      })} className="gap-4">
+        <TabsList aria-label="素材来源">
+          <TabsTrigger value="local">本机素材</TabsTrigger>
+          <TabsTrigger value="oss">OSS 文件</TabsTrigger>
+        </TabsList>
+        <TabsContent value="local" forceMount hidden={source !== 'local'}><LocalMaterials /></TabsContent>
+        <TabsContent value="oss"><OssMaterials /></TabsContent>
+      </Tabs>
+    </div>
+  );
+}
+
+function LocalMaterials() {
   const [materials, setMaterials] = useState<IMaterial[]>(() => listMaterials());
   const [creating, setCreating] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -322,21 +357,9 @@ export default function MaterialsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-2 text-sm">
-        <NavLink to="/" className="text-muted-foreground hover:text-foreground transition-colors">
-          工作台概况
-        </NavLink>
-        <span className="text-muted-foreground">/</span>
-        <span className="text-foreground font-medium">素材库</span>
-      </div>
-
       <div className="flex items-start justify-between gap-4 flex-wrap">
-        <div className="flex items-start gap-3">
-          <div className="size-9 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
-            <Images className="size-5" />
-          </div>
           <div>
-            <h1 className="text-2xl font-bold">素材库</h1>
+            <h2 className="text-lg font-semibold">已登记素材</h2>
             <p className="text-sm text-muted-foreground mt-1.5 max-w-2xl leading-relaxed">
               图片、视频、文案都登记在这：打了什么标签、能不能商用、授权到哪天、从哪来的。对外发之前先在这查一眼。
             </p>
@@ -348,7 +371,6 @@ export default function MaterialsPage() {
               {total.expired > 0 && <span className="text-rose-600"> · 已过期 {total.expired}</span>}
             </p>
           </div>
-        </div>
         <Button
           size="sm"
           className="gap-1.5 shrink-0"

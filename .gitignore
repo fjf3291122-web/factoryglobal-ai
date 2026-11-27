@@ -64,3 +64,19 @@ pnpm-lock.yaml
 
 # Agent files
 .agent/
+
+# Team sharing data and local build
+team-data/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+__pycache__/
+build-team-share-20261127/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# Local ports and private OSS policies
+/.codex-ports.json
+/OSS只读授权.json
+/OSS查看与上传授权.json
