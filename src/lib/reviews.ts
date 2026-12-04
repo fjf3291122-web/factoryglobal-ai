@@ -13,6 +13,29 @@ export const METRIC_KEYS: { key: MetricKey; label: string; hint: string }[] = [
   { key: 'leads', label: '询盘', hint: '有效询盘 / 线索' },
 ];
 
+export function parseMetric(value: string): number | null {
+  const text = value.trim();
+  if (!/^\d+$/.test(text)) return null;
+  const count = Number(text);
+  return Number.isSafeInteger(count) ? count : null;
+}
+
+/** 复盘持续进行，已有记录即算开始，不覆盖负责人已标记的完成状态。 */
+export function reviewStatus(project: IProject) {
+  const mod = project.modules.reviewFeedback;
+  if (mod.status === 'completed' || mod.status === 'in_progress') return mod.status;
+  return project.reviewDays?.length || project.reviewWeeks?.length || mod.content?.trim() ? 'in_progress' : 'not_started';
+}
+
+export function reviewSummary(project: IProject) {
+  const latest = listWeeks(project)[0];
+  const count = project.reviewDays?.length ?? 0;
+  if (!latest && !count) return project.modules.reviewFeedback.content || '';
+  const totals = `日记录 ${count} 条 · 周复盘 ${project.reviewWeeks?.length ?? 0} 次`;
+  const conclusion = latest?.judgment?.trim() || latest?.improve?.trim() || latest?.didWell?.trim();
+  return conclusion ? totals + ' · ' + conclusion : totals;
+}
+
 function pad(n: number): string {
   return String(n).padStart(2, '0');
 }
@@ -34,6 +57,16 @@ export function mondayOf(date: string | Date = new Date()): string {
   return fmt(d);
 }
 
+export function previousWeekStart(weekStart: string): string {
+  return addCalendarDays(weekStart, -7);
+}
+
+export function addCalendarDays(date: string, days: number): string {
+  const d = toDate(date);
+  d.setDate(d.getDate() + days);
+  return fmt(d);
+}
+
 /** 2026-11-09 → 2026-11-09 ~ 11-15 */
 export function weekLabel(weekStart: string): string {
   if (!weekStart) return '未填周次';
@@ -43,10 +76,7 @@ export function weekLabel(weekStart: string): string {
 
 /** 周的起止日期（周一 → 周日），跨周判定一律用这个区间，不靠 getDay 比 */
 export function weekRange(weekStart: string): { from: string; to: string } {
-  const start = toDate(weekStart);
-  const end = new Date(start);
-  end.setDate(end.getDate() + 6);
-  return { from: weekStart, to: fmt(end) };
+  return { from: weekStart, to: addCalendarDays(weekStart, 6) };
 }
 
 /** 日记录标题：11-13 周四 */
@@ -103,14 +133,13 @@ export function addDay(project: IProject, input: DayInput): IProject {
     createdAt: now,
     updatedAt: now,
   };
-  return { ...project, reviewDays: [day, ...(project.reviewDays ?? [])], updatedAt: now };
+  return { ...project, reviewDays: [day, ...(project.reviewDays ?? [])] };
 }
 
 export function updateDay(project: IProject, id: string, patch: Partial<DayInput>): IProject {
   return {
     ...project,
-    reviewDays: (project.reviewDays ?? []).map((d) => (d.id === id ? { ...d, ...patch, updatedAt: Date.now() } : d)),
-    updatedAt: Date.now(),
+    reviewDays: (project.reviewDays ?? []).map((d) => (d.id === id ? { ...d, ...patch, updatedAt: Math.max(Date.now(), d.updatedAt + 1) } : d)),
   };
 }
 
@@ -118,7 +147,6 @@ export function deleteDay(project: IProject, id: string): IProject {
   return {
     ...project,
     reviewDays: (project.reviewDays ?? []).filter((d) => d.id !== id),
-    updatedAt: Date.now(),
   };
 }
 
@@ -138,21 +166,28 @@ export function listWeeks(project: IProject): IReviewWeek[] {
 export type WeekInput = Omit<IReviewWeek, 'id' | 'createdAt' | 'updatedAt'>;
 
 export function addWeek(project: IProject, input: WeekInput): IProject {
+  const weekStart = mondayOf(input.weekStart);
+  if ((project.reviewWeeks ?? []).some(w => w.weekStart === weekStart)) return project;
   const now = Date.now();
   const week: IReviewWeek = {
     ...input,
+    weekStart,
     id: `week_${now}_${Math.random().toString(36).slice(2, 5)}`,
     createdAt: now,
     updatedAt: now,
   };
-  return { ...project, reviewWeeks: [week, ...(project.reviewWeeks ?? [])], updatedAt: now };
+  return { ...project, reviewWeeks: [week, ...(project.reviewWeeks ?? [])] };
 }
 
 export function updateWeek(project: IProject, id: string, patch: Partial<WeekInput>): IProject {
+  if (patch.weekStart) {
+    const weekStart = mondayOf(patch.weekStart);
+    if (project.reviewWeeks?.some(w => w.id !== id && w.weekStart === weekStart)) return project;
+    patch = { ...patch, weekStart };
+  }
   return {
     ...project,
-    reviewWeeks: (project.reviewWeeks ?? []).map((w) => (w.id === id ? { ...w, ...patch, updatedAt: Date.now() } : w)),
-    updatedAt: Date.now(),
+    reviewWeeks: (project.reviewWeeks ?? []).map((w) => (w.id === id ? { ...w, ...patch, updatedAt: Math.max(Date.now(), w.updatedAt + 1) } : w)),
   };
 }
 
@@ -160,7 +195,6 @@ export function deleteWeek(project: IProject, id: string): IProject {
   return {
     ...project,
     reviewWeeks: (project.reviewWeeks ?? []).filter((w) => w.id !== id),
-    updatedAt: Date.now(),
   };
 }
 
@@ -203,9 +237,12 @@ export function latestWeekDelta(
   key: MetricKey,
 ): { value: number; weekStart: string; prevWeekStart: string } | null {
   if (days.length === 0) return null;
-  const weeksSeen = [...new Set(days.map((d) => mondayOf(d.date)))].sort((a, b) => (a < b ? 1 : -1));
-  if (weeksSeen.length < 2) return null;
-  const cur = sumMetrics(daysOfWeek(days, weeksSeen[0]));
-  const prev = sumMetrics(daysOfWeek(days, weeksSeen[1]));
-  return { value: cur[key] - prev[key], weekStart: weeksSeen[0], prevWeekStart: weeksSeen[1] };
+  const latestDate = days.reduce((latest, d) => d.date > latest ? d.date : latest, days[0].date);
+  const weekStart = mondayOf(latestDate);
+  const prevWeekStart = previousWeekStart(weekStart);
+  const previousDays = daysOfWeek(days, prevWeekStart);
+  if (previousDays.length === 0) return null;
+  const cur = sumMetrics(daysOfWeek(days, weekStart));
+  const prev = sumMetrics(previousDays);
+  return { value: cur[key] - prev[key], weekStart, prevWeekStart };
 }

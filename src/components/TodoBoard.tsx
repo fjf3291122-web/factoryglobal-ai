@@ -7,7 +7,8 @@ import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { toast } from 'sonner';
 import { TODO_COLUMNS, isTodoOverdue, todoCounts, type TodoInput } from '@/lib/todos';
-import { PRIORITY_LABEL, TASK_PRIORITIES, addTaskLog, createTask, listMembers, todayText } from '@/lib/team';
+import { PRIORITY_LABEL, TASK_PRIORITIES, listMembers } from '@/lib/team';
+import { convertMeetingTodos } from '@/lib/meetingTasks';
 import type { TaskPriority } from '@/lib/team';
 import type { ITodo, TodoStatus } from '@/lib/types';
 
@@ -145,7 +146,7 @@ function ConvertForm({
 }: {
   todos: ITodo[];
   projectId: string;
-  onConverted: (links: { id: string; taskCode: string }[]) => void;
+  onConverted: () => void;
   onCancel: () => void;
 }) {
   const members = listMembers();
@@ -160,29 +161,22 @@ function ConvertForm({
   const [dueAt, setDueAt] = useState('');
   const [priority, setPriority] = useState<TaskPriority>('mid');
 
-  const submit = () => {
-    const links: { id: string; taskCode: string }[] = [];
-    todos.forEach((t) => {
-      const task = createTask({
-        projectId,
-        title: t.title,
-        desc: [t.source && `来源：${t.source}`, t.note && `备注：${t.note}`].filter(Boolean).join('\n'),
-        priority,
-        ownerId: owners[t.id] || '',
-        dueAt: dueAt || t.dueAt || '',
-      });
-      if (!task) return;
-      addTaskLog(task.id, todayText(), `来自会议待办${t.source ? `（${t.source}）` : ''}`);
-      links.push({ id: t.id, taskCode: task.code });
-    });
-    if (links.length === 0) {
-      toast.error('没转成，先写清楚任务标题');
-      return;
+  const [saving, setSaving] = useState(false);
+  const submit = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const selectedOwners = Object.fromEntries(todos.map(t => [t.id, owners[t.id] || '']));
+      const linked = await convertMeetingTodos(projectId, { owners: selectedOwners, dueAt, priority });
+      onConverted();
+      if (linked) toast.success(`已将 ${linked} 条待办关联到本机项目看板`);
+      else toast.info('这些待办已转换、已办结或已移除，页面已更新');
+      onCancel();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '保存任务失败，请重试');
+    } finally {
+      setSaving(false);
     }
-    // 一次交回整批，避免逐条回写时后面覆盖前面
-    onConverted(links);
-    toast.success(`已生成 ${links.length} 条团队任务，去团队工作台能看到`);
-    onCancel();
   };
 
   return (
@@ -190,7 +184,7 @@ function ConvertForm({
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <p className="text-xs font-medium">把 {todos.length} 条待办转成团队任务</p>
         {members.length === 0 && (
-          <Link to="/team" className="text-[11px] text-primary hover:underline">
+          <Link to="/team?scope=local" className="text-[11px] text-primary hover:underline">
             成员名册还没有人，先去团队工作台加人
           </Link>
         )}
@@ -206,6 +200,7 @@ function ConvertForm({
             <Label className="text-[11px] text-muted-foreground shrink-0">负责人</Label>
             <select
               className="h-7 rounded-md border border-input bg-background px-1.5 text-[11px] max-w-[8rem]"
+              aria-label={`${t.title}的任务负责人`}
               value={owners[t.id] || ''}
               onChange={(e) => setOwners((o) => ({ ...o, [t.id]: e.target.value }))}
             >
@@ -223,12 +218,13 @@ function ConvertForm({
       <div className="flex items-end gap-2 flex-wrap">
         <div className="space-y-1">
           <Label className="text-[11px] text-muted-foreground">统一截止日期</Label>
-          <Input type="date" value={dueAt} className="h-7 text-xs w-36" onChange={(e) => setDueAt(e.target.value)} />
+          <Input aria-label="统一截止日期" type="date" value={dueAt} className="h-7 text-xs w-36" onChange={(e) => setDueAt(e.target.value)} />
         </div>
         <div className="space-y-1">
           <Label className="text-[11px] text-muted-foreground">优先级</Label>
           <select
             className="h-7 rounded-md border border-input bg-background px-1.5 text-xs"
+            aria-label="任务优先级"
             value={priority}
             onChange={(e) => setPriority(e.target.value as TaskPriority)}
           >
@@ -243,10 +239,10 @@ function ConvertForm({
       </div>
 
       <div className="flex items-center gap-2">
-        <Button size="sm" className="h-7 px-2.5 text-xs" onClick={submit}>
+        <Button size="sm" className="h-7 px-2.5 text-xs" disabled={saving} onClick={submit}>
           生成团队任务
         </Button>
-        <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={onCancel}>
+        <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={saving} onClick={onCancel}>
           取消
         </Button>
       </div>
@@ -266,27 +262,27 @@ export default function TodoBoard({
   onUpdate,
   onDelete,
   onStatus,
-  onLinkTasks,
+  onTasksConverted,
 }: {
   todos: ITodo[];
   /** 会议台账里已有会的「日期 主题」，供「来源」下拉 */
   meetingOptions: string[];
   /** 有项目 id 才开启「勾选转团队任务」 */
   projectId?: string;
-  onAdd: (input: TodoInput) => void;
-  onUpdate: (id: string, patch: Partial<TodoInput>) => void;
-  onDelete: (id: string) => void;
-  onStatus: (id: string, status: TodoStatus) => void;
-  /** 转成任务后回写任务编号，避免重复转（整批一次交回） */
-  onLinkTasks?: (links: { id: string; taskCode: string }[]) => void;
+  onAdd: (input: TodoInput) => boolean | void;
+  onUpdate: (id: string, patch: Partial<TodoInput>) => boolean | void;
+  onDelete: (id: string) => boolean | void;
+  onStatus: (id: string, status: TodoStatus) => boolean | void;
+  /** 通知台账重新读取已保存的待办 */
+  onTasksConverted?: () => void;
 }) {
   const [creating, setCreating] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [converting, setConverting] = useState(false);
   const counts = todoCounts(todos);
-  const canConvert = !!projectId && !!onLinkTasks;
-  const selectedTodos = todos.filter((t) => selected.includes(t.id) && !t.taskCode);
+  const canConvert = !!projectId && !!onTasksConverted;
+  const selectedTodos = todos.filter((t) => selected.includes(t.id) && !t.taskCode && t.status !== 'done');
 
   const toggleSelect = (id: string) => {
     setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -316,7 +312,7 @@ export default function TodoBoard({
           submitLabel="加到待办"
           onCancel={() => setCreating(false)}
           onSubmit={(input) => {
-            onAdd(input);
+            if (onAdd(input) === false) return;
             setCreating(false);
             toast.success('已加到待办');
           }}
@@ -332,7 +328,7 @@ export default function TodoBoard({
           <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setSelected([])}>
             取消选择
           </Button>
-          <span className="text-[11px] text-muted-foreground">转完待办本身不变，任务挂在团队工作台里推进</span>
+          <span className="text-[11px] text-muted-foreground">生成后可在本机项目看板查看，待办状态单独维护</span>
         </div>
       )}
 
@@ -340,7 +336,7 @@ export default function TodoBoard({
         <ConvertForm
           todos={selectedTodos}
           projectId={projectId}
-          onConverted={(links) => onLinkTasks?.(links)}
+          onConverted={() => onTasksConverted?.()}
           onCancel={() => {
             setConverting(false);
             setSelected([]);
@@ -402,13 +398,13 @@ export default function TodoBoard({
                           submitLabel="保存"
                           onCancel={() => setEditingId(null)}
                           onSubmit={(input) => {
-                            onUpdate(t.id, input);
+                            if (onUpdate(t.id, input) === false) return;
                             setEditingId(null);
                             toast.success('已保存');
                           }}
                           onDelete={() => {
                             if (!window.confirm(`删掉「${t.title}」这条待办？`)) return;
-                            onDelete(t.id);
+                            if (onDelete(t.id) === false) return;
                             setEditingId(null);
                           }}
                         />
@@ -443,7 +439,7 @@ export default function TodoBoard({
                         </div>
 
                         {t.taskCode && (
-                          <p className="text-[11px] text-emerald-600 tabular-nums">已转团队任务 {t.taskCode}</p>
+                          <p className="text-[11px] text-emerald-600 tabular-nums">已转本机任务 {t.taskCode}{projectId && <Link className="ml-2 underline" to={`/projects/${projectId}/board`}>打开项目看板</Link>}</p>
                         )}
 
                         {(t.owner || t.dueAt) && (

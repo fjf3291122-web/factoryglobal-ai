@@ -111,6 +111,12 @@ export function buildMeetingsForPrompt(records: IAuxRecord[]): string {
         v.attendees ? `参会人：${v.attendees}` : '',
         v.ownerVoice ? `老板原话与关键诉求：${v.ownerVoice}` : '',
         v.minutes ? `纪要：\n${v.minutes}` : '',
+        v.agenda ? `议题：\n${v.agenda}` : '',
+        v.conclusion ? `结论：\n${v.conclusion}` : '',
+        v.todos ? `会议待办：\n${v.todos}` : '',
+        ...(m.origin !== 'marketResearch'
+          ? (m.files ?? []).filter((file) => file.text?.trim()).map((file) => `附件 ${file.name}：\n${file.text}`)
+          : []),
       ].filter(Boolean);
       if (acts.length > 0) {
         const doneCount = acts.filter((a) => a.done).length;

@@ -92,22 +92,18 @@ export function getProjectById(id: string): IProject | undefined {
 export function updateProject(updated: IProject, moduleKey?: ModuleKey): void {
   const projects = getProjects();
   const idx = projects.findIndex((p) => p.id === updated.id);
-  if (idx >= 0) {
-    const now = Date.now();
-    const next: IProject = { ...updated, updatedAt: now };
-    if (moduleKey) {
-      next.moduleUpdatedAt = {
-        ...(updated.moduleUpdatedAt || projects[idx].moduleUpdatedAt || {}),
-        [moduleKey]: now,
-      };
-    }
-    // 时间戳回填到调用方手里的对象，页面 setProject 后页头能立刻显示新时间
-    updated.updatedAt = next.updatedAt;
-    updated.moduleUpdatedAt = next.moduleUpdatedAt;
-    projects[idx] = next;
-    saveProjects(projects);
-    notifyProjectChanged();
+  if (idx < 0 || projects[idx].updatedAt !== updated.updatedAt) {
+    const message = '项目数据已变，请刷新后核对。请先复制尚未保存的内容。';
+    window.dispatchEvent(new CustomEvent('workbench:storage-error', { detail: { message } }));
+    throw new Error(message);
   }
+  const now = Math.max(Date.now(), (updated.updatedAt || 0) + 1);
+  const next = { ...updated, updatedAt: now };
+  if (moduleKey) next.moduleUpdatedAt = { ...projects[idx].moduleUpdatedAt, [moduleKey]: now };
+  projects[idx] = next;
+  saveProjects(projects);
+  Object.assign(updated, next);
+  notifyProjectChanged();
 }
 
 export function deleteProject(id: string): void {

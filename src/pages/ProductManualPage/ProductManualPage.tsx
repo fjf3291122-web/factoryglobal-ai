@@ -1,3 +1,4 @@
+import ProductCardsPanel from './ProductCardsPanel';
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate, NavLink } from 'react-router-dom';
 import {
@@ -47,6 +48,7 @@ const GROUP_ACCEPT: Record<ManualGroup, string> = {
 };
 
 const KIND_LABEL: Record<IManualDoc['kind'], string> = {
+  image: '图片',
   pdf: 'PDF',
   excel: '表格',
   word: 'Word',
@@ -140,15 +142,17 @@ export default function ProductManualPage() {
       }
     }
     if (accepted.length) {
-      apply(addManualDocs(project, accepted));
-      const noText = accepted.filter((d) => !d.text.trim()).length;
-      toast.success(
-        `放进 ${accepted.length} 份${noText ? `（其中 ${noText} 份没提取到文字，多半是扫描件）` : ''}`,
-      );
+      try {
+        apply(addManualDocs(project, accepted));
+        const noText = accepted.filter(d => !d.text.trim()).length;
+        toast.success('已保存 ' + accepted.length + ' 份资料' + (noText ? '，其中 ' + noText + ' 份无正文' : ''));
+        if (storageFailed.length) toast.warning('原件未存档，已保留可提取的文字：' + storageFailed.join('、'));
+      } catch (e) {
+        toast.error('资料未保存。' + (e instanceof Error ? e.message : '请重试'));
+      }
     }
     if (skipped.length) toast.error(`跳过 ${skipped.length} 个图片 / 不支持的格式：图片和视频请放侧边栏「素材库」`);
     if (failed.length) toast.error(`${failed.length} 个文件解析失败：${failed.join('、')}`);
-    if (storageFailed.length) toast.error(`${storageFailed.length} 个原件未存档，但提取出的文字已保留：${storageFailed.join('、')}`);
     setBusy(false);
   };
 
@@ -158,7 +162,6 @@ export default function ProductManualPage() {
     apply({
       ...project,
       manualDocs: listManualDocs(project).map((d) => (d.id === docId ? { ...d, note } : d)),
-      updatedAt: Date.now(),
     });
     setNoteId(null);
   };
@@ -248,6 +251,7 @@ export default function ProductManualPage() {
         </div>
       </div>
 
+      <ProductCardsPanel project={project} apply={apply} />
       {/* 四个分组 */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {MANUAL_GROUPS.map((g) => {

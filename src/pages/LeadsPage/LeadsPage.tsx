@@ -1,3 +1,4 @@
+import InquiryPanel from './InquiryPanel';
 import { useMemo, useState, useEffect } from 'react';
 import { useParams, useNavigate, NavLink } from 'react-router-dom';
 import {
@@ -25,6 +26,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { getProjectById, updateProject } from '@/lib/projects';
+import { downloadTextFile } from '@/lib/export';
 import {
   CURRENCIES,
   LEAD_SORT_LABEL,
@@ -101,13 +103,29 @@ function daysUntil(day: string): number | null {
 
 const STAGE_OPEN = (stage: LeadStage) => LEAD_STAGES.find((s) => s.key === stage)?.open ?? true;
 
+function leadForm(lead: ILead): LeadInput {
+  return {
+    company: lead.company, contact: lead.contact ?? '', email: lead.email ?? '', phone: lead.phone ?? '',
+    country: lead.country ?? '', channel: lead.channel ?? '', product: lead.product ?? '', demand: lead.demand ?? '',
+    amount: lead.amount, currency: lead.currency ?? 'USD', stage: lead.stage, nextFollowUp: lead.nextFollowUp ?? '',
+    nextAction: lead.nextAction ?? '', owner: lead.owner ?? '', note: lead.note ?? '',
+  };
+}
+
+const formKeys = Object.keys(EMPTY_FORM) as (keyof LeadInput)[];
+
 /** 06 扩展位·线索管理：询盘 → 跟进 → 成单 的项目内台账 */
 export default function LeadsPage() {
   const { id } = useParams<{ id: string }>();
+  return id ? <ProjectLeads key={id} id={id} /> : null;
+}
+
+function ProjectLeads({ id }: { id: string }) {
   const navigate = useNavigate();
   const [project, setProject] = useState<IProject | null>(null);
   const [formOpen, setFormOpen] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingLead, setEditingLead] = useState<ILead | null>(null);
+  const editingId = editingLead?.id;
   const [form, setForm] = useState<LeadInput>(EMPTY_FORM);
   const [query, setQuery] = useState('');
   const [stageFilter, setStageFilter] = useState<LeadStage | ''>('');
@@ -130,6 +148,16 @@ export default function LeadsPage() {
       return;
     }
     setProject(p);
+    const refresh = () => {
+      const latest = getProjectById(id);
+      if (latest) setProject(latest);
+    };
+    window.addEventListener('storage', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.removeEventListener('storage', refresh);
+      window.removeEventListener('focus', refresh);
+    };
   }, [id, navigate]);
 
   const apply = (next: IProject) => {
@@ -147,14 +175,8 @@ export default function LeadsPage() {
     [leads, query, stageFilter, channelFilter, onlyDue, sortMode],
   );
 
-  const formDirty =
-    formOpen &&
-    Object.keys(EMPTY_FORM).some((k) => {
-      const key = k as keyof LeadInput;
-      const a = form[key];
-      const b = EMPTY_FORM[key];
-      return typeof a === 'number' || typeof b === 'number' ? a !== b : String(a ?? '') !== String(b ?? '');
-    });
+  const original = editingLead ? leadForm(editingLead) : EMPTY_FORM;
+  const formDirty = formOpen && formKeys.some(key => form[key] !== original[key]);
 
   const resetWarnings = () => {
     setSaveWarnings([]);
@@ -162,7 +184,7 @@ export default function LeadsPage() {
   };
 
   const openCreate = () => {
-    setEditingId(null);
+    setEditingLead(null);
     setForm({ ...EMPTY_FORM });
     setFormOpen(true);
     setNewConfirm(false);
@@ -170,7 +192,7 @@ export default function LeadsPage() {
   };
 
   const requestCreate = () => {
-    if (formOpen && formDirty) {
+    if (formDirty && !newConfirm) {
       setNewConfirm(true);
       return;
     }
@@ -178,46 +200,48 @@ export default function LeadsPage() {
   };
 
   const openEdit = (lead: ILead) => {
-    setEditingId(lead.id);
-    setForm({
-      company: lead.company,
-      contact: lead.contact ?? '',
-      email: lead.email ?? '',
-      phone: lead.phone ?? '',
-      country: lead.country ?? '',
-      channel: lead.channel ?? '',
-      product: lead.product ?? '',
-      demand: lead.demand ?? '',
-      amount: lead.amount,
-      currency: lead.currency ?? 'USD',
-      stage: lead.stage,
-      nextFollowUp: lead.nextFollowUp ?? '',
-      nextAction: lead.nextAction ?? '',
-      owner: lead.owner ?? '',
-      note: lead.note ?? '',
-    });
+    if (formDirty && !window.confirm('放弃尚未保存的修改，重新打开这条线索？')) return;
+    setEditingLead(lead);
+    setForm(leadForm(lead));
     setFormOpen(true);
     setNewConfirm(false);
     resetWarnings();
   };
 
   const save = () => {
-    if (!project) return;
-    const company = form.company.trim();
-    if (!company) {
+    const latest = getProjectById(id);
+    if (!latest) { toast.error('项目不存在'); return; }
+    let input: LeadInput = { ...form, company: form.company.trim() };
+    if (editingLead) {
+      const saved = listLeads(latest).find(l => l.id === editingId);
+      if (!saved) { toast.error('这条线索已删除，无法保存修改'); return; }
+      const current = leadForm(saved);
+      const changed = formKeys.filter(key => input[key] !== original[key]);
+      if (changed.some(key => current[key] !== original[key] && current[key] !== input[key])) {
+        setProject(latest);
+        toast.error('同一字段已有更新，请核对最新卡片后再保存。');
+        return;
+      }
+      input = { ...current, ...Object.fromEntries(changed.map(key => [key, input[key]])) };
+    }
+    if (!input.company) {
       toast.error('客户 / 公司名不能空');
+      return;
+    }
+    if (input.amount != null && (!Number.isFinite(input.amount) || input.amount < 0)) {
+      toast.error('预估金额须为零或正数');
       return;
     }
     setSaveWarnings([]);
     if (!confirmSave) {
       const warnings: string[] = [];
-      const dups = findSimilarLeads(leads, company, editingId ?? undefined);
+      const dups = findSimilarLeads(listLeads(latest), input.company, editingId);
       if (dups.length > 0) {
         warnings.push(
           `已经有一条同名线索「${dups[0].company}」（${LEAD_STAGE_LABEL[dups[0].stage]}），是同一家的话改那条就行`,
         );
       }
-      if (STAGE_OPEN(form.stage) && !form.nextFollowUp) {
+      if (STAGE_OPEN(input.stage) && !input.nextFollowUp) {
         warnings.push('这条还没定跟进日，不填容易跟丢');
       }
       if (warnings.length > 0) {
@@ -226,31 +250,42 @@ export default function LeadsPage() {
         return;
       }
     }
-    const input: LeadInput = { ...form, company };
     if (editingId) {
-      apply(updateLead(project, editingId, input));
+      apply(updateLead(latest, editingId, input));
       toast.success('线索已更新');
     } else {
-      apply(addLead(project, input));
+      apply(addLead(latest, input));
       toast.success('线索已记下');
     }
     setFormOpen(false);
-    setEditingId(null);
+    setEditingLead(null);
     setForm(EMPTY_FORM);
     setNewConfirm(false);
     resetWarnings();
   };
 
   const quickStage = (lead: ILead, stage: LeadStage) => {
-    if (!project || lead.stage === stage) return;
-    apply(updateLead(project, lead.id, { stage }));
+    const latest = getProjectById(id);
+    if (!latest) return;
+    const current = listLeads(latest).find(l => l.id === lead.id);
+    if (!current) { setProject(latest); toast.error('这条线索已删除'); return; }
+    if (current.stage === stage) { setProject(latest); return; }
+    if (current.stage !== lead.stage) {
+      setProject(latest);
+      toast.error('其他页面已修改跟进阶段，请核对最新状态后再选择。');
+      return;
+    }
+    apply(updateLead(latest, lead.id, { stage }));
     toast.success(`「${lead.company}」已改为${LEAD_STAGE_LABEL[stage]}`);
   };
 
   const remove = (lead: ILead) => {
     if (!project) return;
     if (!window.confirm(`删除「${lead.company}」这条线索？沟通记录会一起没掉，不能恢复。`)) return;
-    apply(deleteLead(project, lead.id));
+    const latest = getProjectById(id);
+    if (!latest) return;
+    apply(deleteLead(latest, lead.id));
+    if (editingId === lead.id) { setEditingLead(null); setFormOpen(false); }
     if (expandedId === lead.id) setExpandedId(null);
     toast.success('已删除');
   };
@@ -264,22 +299,19 @@ export default function LeadsPage() {
     }
   };
 
-  const exportCsv = () => {
-    if (!project) return;
-    const rows = sortLeads(leads, sortMode);
+  const hasFilters = Boolean(query.trim() || stageFilter || channelFilter || onlyDue);
+  const exportCsv = (selection: 'all' | 'filtered') => {
+    const latest = getProjectById(id);
+    if (!latest) return;
+    const all = listLeads(latest);
+    const rows = sortLeads(selection === 'filtered' ? filterLeads(all, { query, stage: stageFilter, channel: channelFilter, onlyDue }) : all, sortMode);
     if (rows.length === 0) {
-      toast.error('还没有线索可导');
+      toast.error('当前范围内没有可导出的线索');
       return;
     }
-    const csv = `\ufeff${leadsToCsv(rows)}`;
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${project.name}-客户线索-${todayLocal()}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-    toast.success(`已导出 ${rows.length} 条，Excel 直接打开`);
+    const filename = `${latest.name}-客户线索${selection === 'filtered' ? '-筛选结果' : ''}-${todayLocal()}.csv`;
+    downloadTextFile(`\ufeff${leadsToCsv(rows)}`, filename, 'text/csv;charset=utf-8');
+    toast.success(`已发起下载，共 ${rows.length} 条线索`);
   };
 
   if (!project) {
@@ -301,7 +333,7 @@ export default function LeadsPage() {
     const parts: string[] = [];
     if (!lead.contact?.trim() && !lead.email?.trim() && !lead.phone?.trim()) parts.push('联系人');
     if (!lead.product?.trim()) parts.push('产品');
-    if (!lead.amount) parts.push('金额');
+    if (lead.amount == null) parts.push('金额');
     if (STAGE_OPEN(lead.stage) && !lead.nextFollowUp) parts.push('跟进日');
     return parts;
   };
@@ -368,9 +400,13 @@ export default function LeadsPage() {
           </div>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
-          <Button variant="outline" size="sm" className="gap-1.5" onClick={exportCsv} title="导出 CSV，Excel 直接打开">
+          {hasFilters && <Button variant="outline" size="sm" className="gap-1.5" disabled={!filtered.length}
+            onClick={() => exportCsv('filtered')}>
+            <Download className="size-4" />导出筛选结果（{filtered.length}）
+          </Button>}
+          <Button variant="outline" size="sm" className="gap-1.5" onClick={() => exportCsv('all')} title="导出本项目全部客户线索">
             <Download className="size-4" />
-            导出 CSV
+            {hasFilters ? '导出全部 CSV' : '导出 CSV'}
           </Button>
           <Button size="sm" className={newConfirm ? 'gap-1.5 bg-amber-600 hover:bg-amber-700' : 'gap-1.5'} onClick={requestCreate}>
             <Plus className="size-4" />
@@ -385,7 +421,7 @@ export default function LeadsPage() {
 
       <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-2.5">
         <p className="text-xs text-amber-800 leading-relaxed">
-          这是<strong className="font-medium">跟进台账</strong>，不是 CRM：不自动抓平台询盘、不连邮箱和店铺后台，客户资料要你自己录。数据存在本浏览器，换电脑 / 换浏览器看不到——
+          这是<strong className="font-medium">跟进台账</strong>，不是 CRM：不自动抓平台询盘、不连邮箱和店铺后台，可粘贴询盘，核对后录入。数据存在本浏览器，换电脑 / 换浏览器看不到——
           <strong className="font-medium">重要客户点右上「导出 CSV」留一份</strong>；同一个客户要跟多个项目，就在各自项目里各记一条。
         </p>
       </div>
@@ -402,7 +438,7 @@ export default function LeadsPage() {
                 className="h-7 w-7 p-0 text-muted-foreground"
                 onClick={() => {
                   setFormOpen(false);
-                  setEditingId(null);
+                  setEditingLead(null);
                   setNewConfirm(false);
                   resetWarnings();
                 }}
@@ -411,7 +447,17 @@ export default function LeadsPage() {
               </Button>
             </div>
           </CardHeader>
-          <CardContent className="space-y-3">
+          <CardContent className="space-y-3" onChangeCapture={() => { resetWarnings(); setNewConfirm(false); }}>
+            {!editingId && <InquiryPanel today={todayLocal()} apply={draft => {
+              resetWarnings();
+              setNewConfirm(false);
+              setForm(prev => {
+                const fill = Object.fromEntries(Object.entries(draft).filter(([key]) =>
+                  key !== 'currency' && (prev[key as keyof LeadInput] == null || prev[key as keyof LeadInput] === '')));
+                if (fill.amount != null) fill.currency = draft.currency;
+                return { ...prev, ...fill };
+              });
+            }} />}
             <div className="grid sm:grid-cols-3 gap-3">
               <div className="space-y-1.5 sm:col-span-2">
                 <Label className="text-xs">
@@ -507,6 +553,7 @@ export default function LeadsPage() {
                 <Input
                   type="number"
                   min={0}
+                  step="any"
                   value={form.amount ?? ''}
                   placeholder="6000"
                   className="h-9"
@@ -599,7 +646,7 @@ export default function LeadsPage() {
                 variant="outline"
                 onClick={() => {
                   setFormOpen(false);
-                  setEditingId(null);
+                  setEditingLead(null);
                   setNewConfirm(false);
                   resetWarnings();
                 }}
@@ -726,7 +773,7 @@ export default function LeadsPage() {
                   : '换个关键词，或把筛选条件清掉再试。'}
             </p>
             {counts.total === 0 ? (
-              <Button size="sm" variant="outline" className="mt-3 gap-1.5" onClick={openCreate}>
+              <Button size="sm" variant="outline" className="mt-3 gap-1.5" onClick={requestCreate}>
                 <Plus className="size-3.5" />
                 记第一条
               </Button>
@@ -756,7 +803,7 @@ export default function LeadsPage() {
             const due = dueText(lead);
             const expanded = expandedId === lead.id;
             const missing = missingParts(lead);
-            const amountText = lead.amount ? formatAmount(lead.amount, lead.currency) : '';
+            const amountText = lead.amount != null ? formatAmount(lead.amount, lead.currency) : '';
             const needsToggle = (lead.note ?? '').length > 60 || (lead.note ?? '').includes('\n');
             return (
               <div
@@ -926,7 +973,7 @@ export default function LeadsPage() {
           </CardHeader>
           <CardContent className="text-xs text-muted-foreground leading-relaxed space-y-1.5">
             <p>· 不自动同步阿里 / 环球资源 / 平台私信，询盘要手动录；</p>
-            <p>· 数据只在这台浏览器里，清缓存或换电脑就没了——重要客户点「导出 CSV」，导出的名单 Excel 能直接打开；</p>
+            <p>· 线索保存在当前浏览器。重要名单请导出 CSV 留存。用 Excel 的「从文本/CSV」导入时，将电话列设为文本，可保留国际区号和前导零。</p>
             <p>· 删除是硬删，沟通记录一起没，删前想清楚；</p>
             <p>· 还没有邮件 / 微信提醒，跟进日到了要自己看这页（提醒功能排在后一批）。</p>
           </CardContent>

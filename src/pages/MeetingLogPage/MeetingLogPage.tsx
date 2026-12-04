@@ -13,6 +13,8 @@ import { toast } from 'sonner';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { appendConfirmed } from '@/lib/meetingCandidates';
+import type { MeetingCandidate } from '@/lib/types';
 import { getProjectById, updateProject } from '@/lib/projects';
 import { deleteMeeting, linkMeeting } from '@/lib/meetings';
 import TodoBoard from '@/components/TodoBoard';
@@ -59,25 +61,39 @@ export default function MeetingLogPage() {
   }, [id, navigate]);
 
   /** 保存一条记录到对应分组（按时间倒序，最新的在最上面） */
-  const saveRecord = (group: GroupKey, record: IAuxRecord) => {
-    if (!project) return;
-    const aux = project.auxiliary ?? { meetings: [], changes: [] };
+  const saveRecord = (group: GroupKey, record: IAuxRecord, original?: IAuxRecord, items: MeetingCandidate[] = []): boolean => {
+    const latest = id && getProjectById(id);
+    if (!latest) {
+      toast.error('项目已不存在，请刷新后重试');
+      return false;
+    }
+    const aux = latest.auxiliary ?? { meetings: [], changes: [] };
+    const current = (aux[group] ?? []).find((item) => item.id === record.id);
+    if (original && JSON.stringify(current) !== JSON.stringify(original)) {
+      toast.error('这条记录已在其他页面修改，请复制草稿后刷新再试');
+      return false;
+    }
     const next: IProject = {
-      ...project,
+      ...latest,
       auxiliary: {
         ...aux,
-        [group]: [record, ...(aux[group] ?? [])],
+        [group]: (aux[group] ?? []).some((item) => item.id === record.id)
+          ? (aux[group] ?? []).map((item) => item.id === record.id ? record : item)
+          : [record, ...(aux[group] ?? [])],
       },
     };
-    updateProject(next);
-    setProject(next);
+    const saved = appendConfirmed(next, record, items);
+    updateProject(saved);
+    setProject(saved);
+    return true;
   };
 
   const deleteRecord = (group: GroupKey, recordId: string) => {
-    if (!project) return;
-    const aux = project.auxiliary ?? { meetings: [], changes: [] };
+    const latest = id && getProjectById(id);
+    if (!latest) return;
+    const aux = latest.auxiliary ?? { meetings: [], changes: [] };
     const next: IProject = {
-      ...project,
+      ...latest,
       auxiliary: {
         ...aux,
         [group]: (aux[group] ?? []).filter((r) => r.id !== recordId),
@@ -89,8 +105,9 @@ export default function MeetingLogPage() {
 
   /** 会议台账里的会：关联 / 取消关联到 01 调研沟通记录 */
   const toggleLink = (recordId: string, linked: boolean) => {
-    if (!project) return;
-    const next = linkMeeting(project, recordId, linked);
+    const latest = id && getProjectById(id);
+    if (!latest) return;
+    const next = linkMeeting(latest, recordId, linked);
     updateProject(next);
     setProject(next);
     toast.success(linked ? '已关联到 01 调研沟通记录' : '已取消关联');
@@ -98,8 +115,9 @@ export default function MeetingLogPage() {
 
   /** 删除会议（同时清理历史遗留的 meetingMinutes 镜像） */
   const removeMeeting = (recordId: string) => {
-    if (!project) return;
-    const next = deleteMeeting(project, recordId);
+    const latest = id && getProjectById(id);
+    if (!latest) return;
+    const next = deleteMeeting(latest, recordId);
     updateProject(next);
     setProject(next);
   };
@@ -117,9 +135,17 @@ export default function MeetingLogPage() {
     .filter(Boolean);
 
   /** 待办的所有改动都写回项目，跟着项目导出 / 备份走 */
-  const applyTodos = (next: IProject) => {
+  const applyTodos = (change: (latest: IProject) => IProject) => {
+    const latest = id && getProjectById(id);
+    if (!latest) { toast.error('项目已不存在'); return false; }
+    if (JSON.stringify(listTodos(latest)) !== JSON.stringify(todos)) {
+      toast.error('待办已在其他页面变动，请先复制输入并刷新核对。');
+      return false;
+    }
+    const next = change(latest);
     updateProject(next);
     setProject(next);
+    return true;
   };
 
   return (
@@ -182,7 +208,7 @@ export default function MeetingLogPage() {
             ? `${v.date || ''} ${v.title}`.trim()
             : `${v.date || ''} ${v.agenda || '（未填议题）'}`.trim()
         }
-        onSave={(r) => saveRecord('meetings', { ...r, origin: 'auxiliary' })}
+        onSave={(r, original, items) => saveRecord('meetings', { ...r, origin: 'auxiliary' }, original, items)}
         onDelete={(rid) => removeMeeting(rid)}
         rowBadge={(r) =>
           r.origin === 'marketResearch'
@@ -216,7 +242,7 @@ export default function MeetingLogPage() {
         emptyTitle="暂无需求变更"
         emptyHint="记录格式：日期 / 提出人 / 变更前 → 变更后 / 影响范围"
         titleOf={(v) => `${v.date || ''} ${v.after || v.before || '（未填变更内容）'}`.trim()}
-        onSave={(r) => saveRecord('changes', r)}
+        onSave={(r, original, items) => saveRecord('changes', r, original, items)}
         onDelete={(rid) => deleteRecord('changes', rid)}
       />
 
@@ -224,19 +250,12 @@ export default function MeetingLogPage() {
       <TodoBoard
         todos={todos}
         meetingOptions={meetingOptions}
-        onAdd={(input) => applyTodos(addTodo(project, input))}
-        onUpdate={(tid, patch) => applyTodos(updateTodo(project, tid, patch))}
-        onDelete={(tid) => applyTodos(deleteTodo(project, tid))}
-        onStatus={(tid, status: TodoStatus) => applyTodos(setTodoStatus(project, tid, status))}
+        onAdd={(input) => applyTodos((latest) => addTodo(latest, input))}
+        onUpdate={(tid, patch) => applyTodos((latest) => updateTodo(latest, tid, patch))}
+        onDelete={(tid) => applyTodos((latest) => deleteTodo(latest, tid))}
+        onStatus={(tid, status: TodoStatus) => applyTodos((latest) => setTodoStatus(latest, tid, status))}
         projectId={project.id}
-        onLinkTasks={(links) => {
-          // 整批一次写回：逐条写会拿到同一个旧 project，后面把前面的覆盖掉
-          let next = project;
-          links.forEach((l) => {
-            next = updateTodo(next, l.id, { taskCode: l.taskCode });
-          });
-          applyTodos(next);
-        }}
+        onTasksConverted={() => setProject(getProjectById(project.id) ?? null)}
       />
 
       {/* 说明 */}
@@ -244,8 +263,8 @@ export default function MeetingLogPage() {
         <Info className="size-4 text-muted-foreground shrink-0 mt-0.5" />
         <div className="text-xs text-muted-foreground leading-relaxed">
           <p className="font-medium text-foreground/80 mb-1">关于分工与后续扩展</p>
-          会议与需求变更存在这个项目的数据里（跟着项目导出 / 备份走）。会议分两处：01 第 4 环节记「这次调研开的会」，这里记「全项目随时随地的会」，两处靠「关联到 01」共享同一条记录、只录一次。待办按「待办 → 待验收 → 已办」三栏记，来源可以直接选会议台账里的会；「待验收」单开一列，是为了把「我干完了」和「老板确认过」分开。以后可以和「任务看板」打通（把待办一键转成项目任务），现在两边各记一份。
-          图片附件会压缩后存档，图片里的文字识别暂未接入，建议同时补一句文字说明。
+          会议、需求变更和待办存在项目数据里，随首页的项目备份保存。会议分两处：01 第 4 环节记「这次调研开的会」，这里记「全项目随时随地的会」，两处靠「关联到 01」共享同一条记录、只录一次。待办按「待办 → 待验收 → 已办」三栏记，来源可以直接选会议台账里的会。勾选待办可转成团队任务，任务进度与待办状态分别维护。
+          上传图片后，可对照原图校对「图片识别正文」。没有识别出文字时，也可以手工录入后保存。
         </div>
       </div>
 
@@ -258,10 +277,10 @@ export default function MeetingLogPage() {
             {[
               '会议台账：手动输入或导入文件（Markdown / Word / 图片），按时间倒序排列；与 01 调研的会可关联、不双写',
               '需求变更记录：每条记清变更前后与影响范围，避免同一个需求反复改、没人记得改过几版',
-              '导入的 Markdown / Word 自动提取正文，图片压缩后存档、可随时回看',
+              '导入 Markdown 或 Word 可提取正文。展开已保存的记录，可回看图片附件和校对后的文字',
               '待办三栏：待办 / 待验收 / 已办，一条记清标题、负责人、截止、来源；来源可选会议台账里的会，截止过了未验收会标红',
               '待办状态手动流转：提交验收 / 验收通过 / 退回 / 重开，三栏各自增删改',
-              '后续与任务看板互通（把待办一键转成项目任务）还没做，两边现在各记一份',
+              '待办可勾选转成团队任务；任务进度与待办状态分别维护',
             ].map((item, i) => (
               <li key={i} className="flex items-start gap-2 text-sm leading-relaxed">
                 <Check className="size-3.5 text-primary shrink-0 mt-1" />
