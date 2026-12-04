@@ -32,11 +32,10 @@ function withTodos(project: IProject, todos: ITodo[]): IProject {
       ...(project.auxiliary ?? { meetings: [], changes: [] }),
       todos,
     },
-    updatedAt: Date.now(),
   };
 }
 
-export type TodoInput = Pick<ITodo, 'title' | 'owner' | 'dueAt' | 'source' | 'note' | 'status' | 'taskCode'>;
+export type TodoInput = Pick<ITodo, 'title' | 'owner' | 'dueAt' | 'source' | 'note' | 'status' | 'taskCode' | 'reviewActionKey'>;
 
 export function addTodo(project: IProject, input: TodoInput): IProject {
   const now = Date.now();

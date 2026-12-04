@@ -1,3 +1,5 @@
+import { splitMeetingText } from '@/lib/meetingCandidates';
+import type { MeetingCandidate } from '@/lib/types';
 import { useRef, useState, type ReactNode } from 'react';
 import {
   Plus,
@@ -9,6 +11,7 @@ import {
   ChevronUp,
   ArrowDownToLine,
   Save,
+  Pencil,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -40,7 +43,7 @@ interface IRecordSectionProps {
   records: IAuxRecord[];
   emptyTitle: string;
   emptyHint: string;
-  onSave: (record: IAuxRecord) => void;
+  onSave: (record: IAuxRecord, original?: IAuxRecord, items?: MeetingCandidate[]) => boolean;
   onDelete: (id: string) => void;
   /** 列表标题，默认取第一个字段 */
   titleOf?: (values: Record<string, string>) => string;
@@ -90,16 +93,26 @@ export default function RecordSection({
   canEdit,
 }: IRecordSectionProps) {
   const [editing, setEditing] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [originalRecord, setOriginalRecord] = useState<IAuxRecord | undefined>();
   const [values, setValues] = useState<Record<string, string>>(() => defaultValues(fields));
   const [files, setFiles] = useState<IAuxFile[]>([]);
   const [busy, setBusy] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const source = [...fields.filter(f => f.type === 'textarea').map(f => values[f.key]),
+    ...files.map(file => file.text)].filter(Boolean).join('\n');
+  const [review, setReview] = useState<{ source: string; items: MeetingCandidate[]; accepted: Set<number> }>();
+  const active = review?.source === source ? review : undefined;
+
   const resetForm = () => {
+    setReview(undefined);
     setValues(defaultValues(fields));
     setFiles([]);
     setEditing(false);
+    setEditingId(null);
+    setOriginalRecord(undefined);
   };
 
   const handleFiles = async (list: FileList | null) => {
@@ -118,17 +131,28 @@ export default function RecordSection({
   };
 
   const handleSave = () => {
-    const hasText = Object.values(values).some((v) => v.trim() !== '');
+    const hasText = fields.some((field) => field.type !== 'date' && (values[field.key] ?? '').trim() !== '');
     if (!hasText && files.length === 0) {
       toast.error('至少填一个字段，或者导入一个文件');
       return;
     }
-    onSave({
-      id: `rec_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      createdAt: Date.now(),
+    const previous = editingId ? records.find((record) => record.id === editingId) : undefined;
+    if (editingId && !previous) {
+      toast.error('记录已不存在，请刷新后重试');
+      return;
+    }
+    const confirmed = previous?.confirmedItems ?? [];
+    const items = active?.items.filter((item, i) => active.accepted.has(i) &&
+      !confirmed.some(old => old.kind === item.kind && old.evidence === item.evidence)) ?? [];
+    const saved = onSave({
+      ...previous,
+      id: previous?.id ?? `rec_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      createdAt: previous?.createdAt ?? Date.now(),
       values: { ...values },
       files,
-    });
+      confirmedItems: [...confirmed, ...items],
+    }, originalRecord, items);
+    if (!saved) return;
     toast.success(`${title}已保存`);
     resetForm();
   };
@@ -205,6 +229,29 @@ export default function RecordSection({
               ))}
             </div>
 
+            <section className="rounded-md border p-3 space-y-2 text-xs">
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => {
+                const items = splitMeetingText(source);
+                if (!items.length) return toast.error('没有可拆分的文字。请粘贴原文，或检查文件是否已提取正文。');
+                setReview({ source, items, accepted:new Set() });
+              }}>拆分需求和待办</Button>
+              <p>本机按句拆分，无需 AI 服务。仅勾选项随记录保存。相对期限保留原文，请在待办中核对日期。</p>
+              {review && !active && <p role="alert">原文已改变，请重新拆分并核对。</p>}
+              {active?.items.map((item, i) => <div key={i} className="border-t pt-2 space-y-1">
+                <p className="whitespace-pre-wrap break-words">原文依据 · {item.evidence}</p>
+                <p>负责人 {item.owner || '待确认'} · 期限 {item.deadline || '待确认'}</p>
+                <select aria-label={'第' + (i + 1) + '条类型'} value={item.kind} onChange={e => {
+                  const kind = e.target.value === '待办' ? '待办' : '需求';
+                  setReview({ ...active, items:active.items.map((v,j) => i === j ? { ...v, kind } : v) });
+                }}><option>需求</option><option>待办</option></select>
+                <label className="ml-3"><input type="checkbox" checked={active.accepted.has(i)} onChange={e => {
+                  const accepted = new Set(active.accepted);
+                  if (e.target.checked) accepted.add(i);
+                  else accepted.delete(i);
+                  setReview({ ...active, accepted });
+                }} /> {active.accepted.has(i) ? '已确认' : '确认入账（未选则排除）'}</label>
+              </div>)}
+            </section>
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <Label className="text-xs">导入文件（可选）</Label>
@@ -248,6 +295,13 @@ export default function RecordSection({
                         )}
                         <div className="min-w-0 flex-1">
                           <p className="text-xs font-medium truncate">{f.name}</p>
+                          {f.kind === 'image' && <label className="block text-xs text-muted-foreground">图片识别正文
+                            <textarea className="mt-1 block min-h-16 w-full rounded border bg-background p-2 text-foreground"
+                              value={f.text ?? ''} onChange={e => {
+                                const text = e.target.value;
+                                setFiles(items => items.map((item, j) => j === i ? { ...item, text } : item));
+                              }} />
+                          </label>}
                           <p className="text-[11px] text-muted-foreground">
                             {AUX_FILE_LABEL[f.kind]}
                             {f.text
@@ -322,6 +376,24 @@ export default function RecordSection({
                 </button>
                 <div className="flex items-center gap-1 shrink-0">
                   {rowActions?.(r)}
+                  {editable && (
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      className="size-7"
+                      aria-label="编辑记录"
+                      onClick={() => {
+                        setReview(undefined);
+                        setEditingId(r.id);
+                        setOriginalRecord(r);
+                        setValues({ ...r.values });
+                        setFiles([...(r.files ?? [])]);
+                        setEditing(true);
+                      }}
+                    >
+                      <Pencil className="size-3.5" />
+                    </Button>
+                  )}
                   <Button
                     size="icon"
                     variant="ghost"
@@ -355,6 +427,10 @@ export default function RecordSection({
                       </p>
                     </div>
                   ))}
+                  {r.confirmedItems?.map((item,i) => <div key={i} className="rounded border p-2 text-xs">
+                    已确认{item.kind} · {item.owner || '负责人待确认'} · {item.deadline || '期限待确认'}
+                    <p>原文依据：{item.evidence}</p>
+                  </div>)}
                   {r.actions && r.actions.length > 0 && (
                     <div className="rounded-md border border-border/50 bg-muted/20 px-2.5 py-2">
                       <p className="text-[11px] text-muted-foreground mb-1">

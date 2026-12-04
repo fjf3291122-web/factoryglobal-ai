@@ -42,6 +42,26 @@ function writeStorage(key: string, value: string): void {
   }
 }
 
+// 转任务时同时写回任务和来源，第二次写失败则恢复第一次写入前的值。
+export function restoreStorageEntries(entries: [string, unknown][]) {
+  const before = entries.map(([key]) => scopedStorage.getItem(key));
+  let written = 0;
+  try {
+    for (const [key, value] of entries) {
+      writeStorage(key, JSON.stringify(value));
+      written++;
+    }
+  } catch (error) {
+    while (written > 0) {
+      const i = --written;
+      const value = before[i];
+      if (value == null) scopedStorage.removeItem(entries[i][0]);
+      else writeStorage(entries[i][0], value);
+    }
+    throw error;
+  }
+}
+
 export function getProjects(): IProject[] {
   const raw = scopedStorage.getItem(PROJECTS_KEY);
   return safeParse<IProject[]>(raw, []);

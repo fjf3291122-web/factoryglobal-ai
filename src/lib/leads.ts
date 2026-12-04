@@ -59,7 +59,7 @@ export function listLeads(project: IProject): ILead[] {
 
 /** 只替换 leads，其它字段原样保留 */
 function withLeads(project: IProject, leads: ILead[]): IProject {
-  return { ...project, leads, updatedAt: Date.now() };
+  return { ...project, leads };
 }
 
 export type LeadInput = Pick<
@@ -153,7 +153,7 @@ export function stageCounts(leads: ILead[]): Record<LeadStage, number> {
 export function channelList(leads: ILead[]): string[] {
   const set = new Set<string>();
   for (const l of leads) {
-    const c = l.channel.trim();
+    const c = l.channel?.trim();
     if (c) set.add(c);
   }
   return Array.from(set).sort((a, b) => a.localeCompare(b, 'zh-CN'));
@@ -171,7 +171,7 @@ export function filterLeads(
   const q = (opts.query ?? '').trim().toLowerCase();
   return leads.filter((l) => {
     if (opts.stage && l.stage !== opts.stage) return false;
-    if (opts.channel && l.channel.trim() !== opts.channel) return false;
+    if (opts.channel && l.channel?.trim() !== opts.channel) return false;
     if (opts.onlyDue) {
       const s = followUpState(l, today);
       if (s === 'closed' || s === 'ok') return false;
@@ -203,15 +203,17 @@ export function sortLeads(leads: ILead[], mode: LeadSort = 'followup', today = t
   if (mode === 'created') {
     return copy.sort((a, b) => b.createdAt - a.createdAt);
   }
+  const byDateThenCreated = (a: ILead, b: ILead) => {
+    const first = a.nextFollowUp || '9999-99-99';
+    const second = b.nextFollowUp || '9999-99-99';
+    if (first !== second) return first < second ? -1 : 1;
+    return b.createdAt - a.createdAt;
+  };
   if (mode === 'stage') {
     const order = LEAD_STAGES.map((s) => s.key);
     return copy.sort((a, b) => {
       const d = order.indexOf(a.stage) - order.indexOf(b.stage);
-      if (d) return d;
-      const fa = a.nextFollowUp || '9999-99-99';
-      const fb = b.nextFollowUp || '9999-99-99';
-      if (fa !== fb) return fa < fb ? -1 : 1;
-      return b.createdAt - a.createdAt;
+      return d || byDateThenCreated(a, b);
     });
   }
   const rank = (l: ILead) => {
@@ -225,11 +227,7 @@ export function sortLeads(leads: ILead[], mode: LeadSort = 'followup', today = t
   };
   return copy.sort((a, b) => {
     const d = rank(a) - rank(b);
-    if (d) return d;
-    if (a.nextFollowUp && b.nextFollowUp && a.nextFollowUp !== b.nextFollowUp) {
-      return a.nextFollowUp < b.nextFollowUp ? -1 : 1;
-    }
-    return b.createdAt - a.createdAt;
+    return d || byDateThenCreated(a, b);
   });
 }
 
@@ -293,11 +291,14 @@ export function leadsToCsv(leads: ILead[]): string {
     '创建时间',
     '更新时间',
   ];
-  const esc = (v: unknown) => {
-    const s = String(v ?? '');
+  const esc = (v: string | number | undefined, index: number) => {
+    let s = String(v ?? '');
+    // 电话保留原始区号、分隔符及前导零；用表格软件导入时应将电话列设为文本。
+    const phone = index === 3 && /^\+?\s*\(?\d[\d ().-]*(?:(?:ext\.?|x|转|#)\s*\d+)?$/i.test(s.trim());
+    if (typeof v === 'string' && !phone && /^\s*[=+@-]/u.test(s)) s = "'" + s;
     return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  const stamp = (ts: number) => new Date(ts).toLocaleString('zh-CN');
+  const stamp = (ts: number) => Number.isFinite(ts) ? new Date(ts).toLocaleString('zh-CN') : '';
   const rows = leads.map((l) =>
     [
       l.company,
@@ -308,8 +309,8 @@ export function leadsToCsv(leads: ILead[]): string {
       l.channel,
       l.product,
       l.demand,
-      typeof l.amount === 'number' ? l.amount : '',
-      l.currency ?? '',
+      Number.isFinite(l.amount) ? l.amount : '',
+      l.currency?.trim().toUpperCase() || (Number.isFinite(l.amount) ? 'USD' : ''),
       LEAD_STAGE_LABEL[l.stage],
       l.nextFollowUp,
       l.nextAction,

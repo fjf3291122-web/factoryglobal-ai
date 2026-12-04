@@ -22,7 +22,9 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { getProjectById, updateProject } from '@/lib/projects';
 import ModuleStamp from '@/components/ModuleStamp';
-import { addTodo } from '@/lib/todos';
+import { transferReviewActions } from '@/lib/reviewTodos';
+import { buildWeeklyReviewContext } from '@/lib/weeklyReviewAi';
+import WeeklyJudgment from './WeeklyJudgment';
 import {
   METRIC_KEYS,
   addDay,
@@ -39,6 +41,7 @@ import {
   listDays,
   listWeeks,
   mondayOf,
+  parseMetric,
   sumMetrics,
   updateDay,
   updateWeek,
@@ -54,7 +57,9 @@ function metricLine(m: Metrics): string {
 }
 
 /** 5 个数字输入 */
-function MetricsInputs({ value, onChange }: { value: Metrics; onChange: (next: Metrics) => void }) {
+type MetricDraft = Record<keyof Metrics, string>;
+
+function MetricsInputs({ value, onChange }: { value: MetricDraft; onChange: (next: MetricDraft) => void }) {
   return (
     <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
       {METRIC_KEYS.map((m) => (
@@ -63,11 +68,13 @@ function MetricsInputs({ value, onChange }: { value: Metrics; onChange: (next: M
             {m.label}
           </Label>
           <Input
-            type="number"
-            min={0}
+            type="text"
+            inputMode="numeric"
+            aria-label={m.label}
+            aria-invalid={parseMetric(value[m.key]) === null}
             value={value[m.key]}
             className="h-8 text-xs tabular-nums"
-            onChange={(e) => onChange({ ...value, [m.key]: Math.max(0, Number(e.target.value) || 0) })}
+            onChange={(e) => onChange({ ...value, [m.key]: e.target.value })}
           />
         </div>
       ))}
@@ -111,19 +118,27 @@ function emptyDay(): DayInput {
 
 /** 每日记录表单（页内，不用弹层） */
 function DayForm({
+  originalUpdatedAt,
   initial,
   submitLabel,
   onCancel,
   onSubmit,
   onDelete,
 }: {
+  originalUpdatedAt?: number;
   initial: DayInput;
   submitLabel: string;
   onCancel: () => void;
-  onSubmit: (input: DayInput) => void;
+  onSubmit: (input: DayInput, version?: number) => void;
   onDelete?: () => void;
 }) {
+  const [version] = useState(originalUpdatedAt);
   const [d, setD] = useState<DayInput>({ ...initial });
+  const [counts, setCounts] = useState<MetricDraft>(() => ({
+    views: String(initial.views), likes: String(initial.likes), comments: String(initial.comments),
+    dms: String(initial.dms), leads: String(initial.leads),
+  }));
+  const invalid = METRIC_KEYS.filter(m => parseMetric(counts[m.key]) === null);
   const set = <K extends keyof DayInput>(k: K, v: DayInput[K]) => setD((p) => ({ ...p, [k]: v }));
 
   const submit = () => {
@@ -131,7 +146,13 @@ function DayForm({
       toast.error('先选日期');
       return;
     }
-    onSubmit({ ...d, channel: d.channel.trim(), content: d.content.trim(), note: d.note.trim() });
+    const metrics: Metrics = { views: 0, likes: 0, comments: 0, dms: 0, leads: 0 };
+    for (const { key } of METRIC_KEYS) {
+      const value = parseMetric(counts[key]);
+      if (value === null) return;
+      metrics[key] = value;
+    }
+    onSubmit({ ...d, ...metrics, channel: d.channel.trim(), content: d.content.trim(), note: d.note.trim() }, version);
   };
 
   return (
@@ -162,7 +183,10 @@ function DayForm({
         />
       </div>
 
-      <MetricsInputs value={d} onChange={(next) => setD((p) => ({ ...p, ...next }))} />
+      <MetricsInputs value={counts} onChange={setCounts} />
+      {!!invalid.length && <p role="alert" className="text-xs text-destructive">
+        {invalid.map(m => m.label).join('、')}请填写非负整数。确认没有发生时填 0。
+      </p>}
 
       <div className="space-y-1">
         <Label className="text-[11px] text-muted-foreground">备注（投放、置顶、异常都写这）</Label>
@@ -175,7 +199,7 @@ function DayForm({
       </div>
 
       <div className="flex items-center gap-2">
-        <Button size="sm" className="h-7 px-2.5 text-xs" onClick={submit}>
+        <Button size="sm" className="h-7 px-2.5 text-xs" disabled={invalid.length > 0} onClick={submit}>
           {submitLabel}
         </Button>
         <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={onCancel}>
@@ -203,6 +227,8 @@ function emptyWeek(): WeekInput {
 
 /** 周复盘表单：只写文字，指标自动汇总 */
 function WeekForm({
+  project,
+  originalUpdatedAt,
   initial,
   submitLabel,
   onCancel,
@@ -210,15 +236,19 @@ function WeekForm({
   onDelete,
   otherWeekStarts,
 }: {
+  project: IProject;
+  originalUpdatedAt?: number;
   initial: WeekInput;
   submitLabel: string;
   onCancel: () => void;
-  onSubmit: (input: WeekInput) => void;
+  onSubmit: (input: WeekInput, version?: number) => void;
   onDelete?: () => void;
   /** 已经存在的其它周复盘（用来挡住「同一周写两条」） */
   otherWeekStarts: string[];
 }) {
   const [d, setD] = useState<WeekInput>({ ...initial });
+  const [version] = useState(originalUpdatedAt);
+  const [adoptedSource, setAdoptedSource] = useState('');
   const set = <K extends keyof WeekInput>(k: K, v: WeekInput[K]) => setD((p) => ({ ...p, [k]: v }));
   const dup = !!d.weekStart && otherWeekStarts.includes(d.weekStart);
 
@@ -230,7 +260,13 @@ function WeekForm({
           type="date"
           value={d.weekStart}
           className="h-8 text-xs"
-          onChange={(e) => set('weekStart', e.target.value ? mondayOf(e.target.value) : '')}
+          onChange={(e) => {
+            const start = e.target.value ? mondayOf(e.target.value) : '';
+            if (start !== d.weekStart) {
+              setD(prev => ({ ...prev, weekStart: start, ...(adoptedSource ? { judgment: '', nextWeekActions: [] } : {}) }));
+              setAdoptedSource('');
+            }
+          }}
         />
         {d.weekStart && (
           <p className={`text-[11px] leading-relaxed ${dup ? 'text-rose-600' : 'text-muted-foreground'}`}>
@@ -241,6 +277,23 @@ function WeekForm({
         )}
       </div>
 
+      {d.weekStart && !dup && <WeeklyJudgment key={d.weekStart} project={project} weekStart={d.weekStart}
+        onAdopt={(draft, source) => {
+          setD(prev => ({ ...prev, judgment: draft.judgment, nextWeekActions: draft.actions }));
+          setAdoptedSource(source);
+        }}
+      />}
+      <div className="space-y-1">
+        <Label className="text-[11px] text-muted-foreground">本周判断</Label>
+        <textarea aria-label="本周判断" rows={3} className={TEXTAREA} value={d.judgment ?? ''}
+          placeholder="可手写，也可审核 AI 草稿后修改" onChange={e => set('judgment', e.target.value)} />
+      </div>
+      {!!d.nextWeekActions?.length && <div className="space-y-1">
+        <Label className="text-[11px] text-muted-foreground">下周三条动作</Label>
+        {d.nextWeekActions.map((action, index) => <textarea key={index} aria-label={`下周动作 ${index + 1}`}
+          rows={2} className={TEXTAREA} value={action}
+          onChange={e => set('nextWeekActions', d.nextWeekActions?.map((a, i) => i === index ? e.target.value : a))} />)}
+      </div>}
       <div className="space-y-1">
         <Label className="text-[11px] text-muted-foreground">这一周整体做了什么</Label>
         <textarea
@@ -306,17 +359,34 @@ function WeekForm({
               toast.error('先选这一周的日期');
               return;
             }
+            const fresh = getProjectById(project.id);
+            if (adoptedSource && (!fresh || adoptedSource !== JSON.stringify(buildWeeklyReviewContext(fresh, d.weekStart)))) {
+              toast.error('采用草稿后日记录发生变动，请重新生成、核对后再保存。');
+              return;
+            }
+            if (adoptedSource && !d.judgment?.trim()) {
+              toast.error('请保留或补写审核后的本周判断。');
+              return;
+            }
+            const actions = d.nextWeekActions?.map(a => a.trim());
+            if (actions?.length && (actions.some(a => !a) || new Set(actions).size !== actions.length)) {
+              toast.error('请把下周动作写完整，重复的动作请合并或改写。');
+              return;
+            }
             onSubmit({
               ...d,
+              reviewedAt: adoptedSource ? Date.now() : d.reviewedAt,
+              judgment: d.judgment?.trim(),
+              nextWeekActions: actions,
               highlight: d.highlight.trim(),
               feedback: d.feedback.trim(),
               didWell: d.didWell.trim(),
               improve: d.improve.trim(),
               nextAction: d.nextAction.trim(),
-            });
+            }, version);
           }}
         >
-          {submitLabel}
+          {adoptedSource ? '审核并保存' : submitLabel}
         </Button>
         <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={onCancel}>
           取消
@@ -340,6 +410,10 @@ function WeekForm({
 /** 05 复盘与反馈：按天、按平台记数；周五汇总成一周结论 */
 export default function ReviewFeedbackPage() {
   const { id } = useParams<{ id: string }>();
+  return id ? <ReviewWorkspace key={id} id={id} /> : null;
+}
+
+function ReviewWorkspace({ id }: { id: string }) {
   const navigate = useNavigate();
   const [project, setProject] = useState<IProject | null>(null);
   const [creatingDay, setCreatingDay] = useState(false);
@@ -356,6 +430,16 @@ export default function ReviewFeedbackPage() {
       return;
     }
     setProject(p);
+    const refresh = () => {
+      const latest = getProjectById(id);
+      if (latest) setProject(latest);
+    };
+    window.addEventListener('storage', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.removeEventListener('storage', refresh);
+      window.removeEventListener('focus', refresh);
+    };
   }, [id, navigate]);
 
   if (!project) {
@@ -377,10 +461,27 @@ export default function ReviewFeedbackPage() {
     .filter((s) => !weeks.some((w) => w.weekStart === s))
     .sort((a, b) => (a < b ? 1 : -1));
 
-  const apply = (next: IProject) => {
-    updateProject(next, 'reviewFeedback');
-    setProject(next);
+  const apply = (change: (latest: IProject) => IProject | null) => {
+    const latest = getProjectById(id);
+    if (!latest) { toast.error('找不到这个项目'); return false; }
+    const next = change(latest);
+    if (next && next !== latest) updateProject(next, 'reviewFeedback');
+    setProject(next ?? latest);
+    return !!next;
   };
+
+  const saveWeek = (input: WeekInput, weekId?: string, originalUpdatedAt?: number) => apply(latest => {
+    const existing = latest.reviewWeeks ?? [];
+    if (existing.some(w => w.weekStart === input.weekStart && w.id !== weekId)) {
+      toast.error('这一周已有复盘，请打开那条记录编辑。');
+      return null;
+    }
+    if (weekId && existing.find(w => w.id === weekId)?.updatedAt !== originalUpdatedAt) {
+      toast.error('这条复盘已在其他页面变动，请取消编辑并重新打开。');
+      return null;
+    }
+    return weekId ? updateWeek(latest, weekId, input) : addWeek(latest, input);
+  });
 
   // 按日期分组（倒序、同一天多条并列）
   const groups: { date: string; items: IReviewDay[] }[] = [];
@@ -391,26 +492,14 @@ export default function ReviewFeedbackPage() {
   }
 
   const toTodo = (w: IReviewWeek) => {
-    if (!w.nextAction.trim()) {
-      toast.error('这周还没写「下一步动作」');
-      return;
-    }
-    const end = new Date(`${w.weekStart}T00:00:00`);
-    end.setDate(end.getDate() + 6);
-    const dueAt = `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, '0')}-${String(
-      end.getDate(),
-    ).padStart(2, '0')}`;
-    apply(
-      addTodo(project, {
-        title: w.nextAction,
-        owner: '',
-        dueAt,
-        source: `05 复盘 · ${weekLabel(w.weekStart)}`,
-        status: 'todo',
-        note: w.improve ? `复盘结论：${w.improve}` : '',
-      }),
-    );
-    toast.success('已转成待办，去「需求与会议台账」的待办栏能看流转');
+    apply(latest => {
+      const saved = latest.reviewWeeks?.find(item => item.id === w.id);
+      if (!saved) { toast.error('这条复盘已删除'); return null; }
+      const transfer = transferReviewActions(latest, saved);
+      if (transfer.added) toast.success(`已转入会议待办 ${transfer.added} 条`);
+      else toast.info('这些动作已在会议待办中');
+      return transfer.project;
+    });
   };
 
   return (
@@ -435,7 +524,7 @@ export default function ReviewFeedbackPage() {
           <div>
             <h1 className="text-2xl font-bold">05 复盘与反馈</h1>
             <p className="text-sm text-muted-foreground mt-1 max-w-2xl">
-              每天、每个平台记一条（播放 / 点赞 / 评论 / 私信 / 询盘）；周五再把这一周汇总成一段结论。数按天记，结论按周出。
+              按日期和平台手填播放、点赞、评论、私信、询盘。同一平台一天发布多条内容时，可分别记录。每周汇总数据、整理客户反馈并写下判断。
             </p>
             {project && <ModuleStamp project={project} moduleKey="reviewFeedback" className="mt-1.5" />}
             <p className="text-xs text-muted-foreground mt-1.5 tabular-nums">
@@ -489,7 +578,7 @@ export default function ReviewFeedbackPage() {
           <div className="flex items-center gap-2 flex-wrap">
             <CalendarDays className="size-4 text-primary" />
             <CardTitle className="text-base">每日记录</CardTitle>
-            <span className="text-xs text-muted-foreground">一天一个平台一条，几个平台就几条</span>
+            <span className="text-xs text-muted-foreground">按平台和发布内容分开记</span>
             <Button size="sm" className="h-7 px-2 text-xs gap-1 ml-auto" onClick={() => setCreatingDay(true)}>
               <Plus className="size-3" />
               记一条
@@ -503,7 +592,7 @@ export default function ReviewFeedbackPage() {
               submitLabel="存这条"
               onCancel={() => setCreatingDay(false)}
               onSubmit={(input) => {
-                apply(addDay(project, input));
+                if (!apply(latest => addDay(latest, input))) return;
                 setCreatingDay(false);
                 toast.success('这条记录已存下');
               }}
@@ -540,6 +629,7 @@ export default function ReviewFeedbackPage() {
                           return (
                             <div key={d.id} className="p-2.5">
                               <DayForm
+                                originalUpdatedAt={d.updatedAt}
                                 initial={{
                                   date: d.date,
                                   channel: d.channel,
@@ -553,14 +643,20 @@ export default function ReviewFeedbackPage() {
                                 }}
                                 submitLabel="保存"
                                 onCancel={() => setEditingDayId(null)}
-                                onSubmit={(input) => {
-                                  apply(updateDay(project, d.id, input));
+                                onSubmit={(input, version) => {
+                                  if (!apply(latest => {
+                                    if (latest.reviewDays?.find(day => day.id === d.id)?.updatedAt !== version) {
+                                      toast.error('这条日记录已变动，请核对后再保存。');
+                                      return null;
+                                    }
+                                    return updateDay(latest, d.id, input);
+                                  })) return;
                                   setEditingDayId(null);
                                   toast.success('已保存');
                                 }}
                                 onDelete={() => {
                                   if (!window.confirm(`删掉 ${dayLabel(d.date)} 这条记录？`)) return;
-                                  apply(deleteDay(project, d.id));
+                                  if (!apply(latest => deleteDay(latest, d.id))) return;
                                   setEditingDayId(null);
                                   toast.success('已删除');
                                 }}
@@ -595,7 +691,7 @@ export default function ReviewFeedbackPage() {
                                   className="text-muted-foreground hover:text-destructive transition-colors px-1"
                                   onClick={() => {
                                     if (!window.confirm(`删掉 ${dayLabel(d.date)} 这条记录？`)) return;
-                                    apply(deleteDay(project, d.id));
+                                    if (!apply(latest => deleteDay(latest, d.id))) return;
                                     toast.success('已删除');
                                   }}
                                 >
@@ -638,12 +734,13 @@ export default function ReviewFeedbackPage() {
           )}
           {creatingWeek && (
             <WeekForm
+              project={project}
               initial={emptyWeek()}
               submitLabel="存这周"
               otherWeekStarts={weeks.map((w) => w.weekStart)}
               onCancel={() => setCreatingWeek(false)}
               onSubmit={(input) => {
-                apply(addWeek(project, input));
+                if (!saveWeek(input)) return;
                 setCreatingWeek(false);
                 toast.success('这周复盘已存下');
               }}
@@ -669,6 +766,8 @@ export default function ReviewFeedbackPage() {
                   return (
                     <WeekForm
                       key={w.id}
+                      project={project}
+                      originalUpdatedAt={w.updatedAt}
                       initial={{
                         weekStart: w.weekStart,
                         highlight: w.highlight,
@@ -676,18 +775,21 @@ export default function ReviewFeedbackPage() {
                         didWell: w.didWell,
                         improve: w.improve,
                         nextAction: w.nextAction,
+                        reviewedAt: w.reviewedAt,
+                        judgment: w.judgment,
+                        nextWeekActions: w.nextWeekActions,
                       }}
                       submitLabel="保存"
                       otherWeekStarts={weeks.filter((x) => x.id !== w.id).map((x) => x.weekStart)}
                       onCancel={() => setEditingWeekId(null)}
-                      onSubmit={(input) => {
-                        apply(updateWeek(project, w.id, input));
+                      onSubmit={(input, version) => {
+                        if (!saveWeek(input, w.id, version)) return;
                         setEditingWeekId(null);
                         toast.success('已保存');
                       }}
                       onDelete={() => {
                         if (!window.confirm(`删掉 ${weekLabel(w.weekStart)} 这周复盘？`)) return;
-                        apply(deleteWeek(project, w.id));
+                        if (!apply(latest => deleteWeek(latest, w.id))) return;
                         setEditingWeekId(null);
                         toast.success('已删除');
                       }}
@@ -706,10 +808,10 @@ export default function ReviewFeedbackPage() {
                           区间内 {wDays.length} 条日记录
                         </Badge>
                         <span className="text-[10px] text-muted-foreground tabular-nums">
-                          结论写于 {dateOfTs(w.updatedAt)}（{freshnessOf(dateOfTs(w.updatedAt))}）
+                          {w.reviewedAt ? '已审核 · ' : ''}结论写于 {dateOfTs(w.updatedAt)}（{freshnessOf(dateOfTs(w.updatedAt))}）
                         </span>
                         <div className="ml-auto flex items-center gap-1">
-                          {w.nextAction.trim() && (
+                          {(w.nextAction.trim() || !!w.nextWeekActions?.length) && (
                             <Button
                               size="sm"
                               variant="outline"
@@ -734,7 +836,7 @@ export default function ReviewFeedbackPage() {
                             className="text-muted-foreground hover:text-destructive transition-colors px-1"
                             onClick={() => {
                               if (!window.confirm(`删掉 ${weekLabel(w.weekStart)} 这周复盘？`)) return;
-                              apply(deleteWeek(project, w.id));
+                              if (!apply(latest => deleteWeek(latest, w.id))) return;
                               toast.success('已删除');
                             }}
                           >
@@ -762,6 +864,11 @@ export default function ReviewFeedbackPage() {
                         </>
                       )}
 
+                      {w.judgment && <p className="text-sm whitespace-pre-wrap"><strong className="mr-2">本周判断</strong>{w.judgment}</p>}
+                      {!!w.nextWeekActions?.length && <div className="rounded-md bg-primary/5 px-3 py-2 text-sm">
+                        <p className="font-medium">下周动作</p>
+                        <ol className="list-decimal pl-5">{w.nextWeekActions.map((a, i) => <li key={i}>{a}</li>)}</ol>
+                      </div>}
                       {w.highlight && (
                         <p className="text-xs text-foreground/85 leading-relaxed">
                           <span className="text-muted-foreground">这周做了什么：</span>
@@ -824,10 +931,10 @@ export default function ReviewFeedbackPage() {
               '周复盘只写文字：这周做了什么、客户原话、做对了什么、下次改什么、下一步动作',
               '周卡的指标自动从当周日记录汇总，并给各平台小计，能看出哪个平台在起量',
               '每张周卡只算自己那 7 天：记新一周不会动旧一周的数字；同一周重复写会被挡住，要改就编辑那条',
-              '下一步动作可一键转成「需求与会议台账」的待办，带截止日期与来源，不用另开一张表追',
+              '动作转入待办时保留来源周、截止日期、本周判断和改进项。客户原话只保留在周复盘',
               '页头给本周条数 / 平台数、累计询盘、最近一周询盘环比',
               '时效提示：本周还没记 / 「最近一次是 N 天前，该补了」/ 周卡标「结论写于哪天」/ 列出有日记录但没写复盘的周',
-              '还没做：从平台后台导 CSV 自动填数（各平台口径不统一，等真要接再说）',
+              '各平台统计口径不同，请核对后台后手工录入五项指标。此处不接平台接口或导入 CSV',
             ].map((item, i) => (
               <li key={i} className="flex items-start gap-2 text-sm leading-relaxed">
                 <Check className="size-3.5 text-primary shrink-0 mt-1" />

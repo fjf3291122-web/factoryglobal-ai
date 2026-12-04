@@ -1,4 +1,7 @@
-import ports from '../../.codex-ports.json';
+// 新检出代码在本机首次分配端口前也可执行类型检查与构建。
+type PortConfig = { services: { name: string; port: number }[] };
+const files = import.meta.glob<PortConfig>('../../.codex-ports.json', { eager: true, import: 'default' });
+const ports = files['../../.codex-ports.json'] ?? { services: [] };
 
 /** Read the registered local backend without restarting the existing Vite process. */
 export function apiUrl(path: string): string {

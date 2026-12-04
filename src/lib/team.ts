@@ -53,6 +53,7 @@ export type TaskPriority = 'high' | 'mid' | 'low';
 
 /** 一条任务：挂在某个项目下，编号全站递增 */
 export interface ITask {
+  meetingTodoId?: string;
   id: string;
   /** TP-001 */
   code: string;
@@ -148,6 +149,7 @@ function normalizeTask(raw: unknown): ITask | null {
   return {
     id: o.id,
     code: str(o.code),
+    meetingTodoId: str(o.meetingTodoId) || undefined,
     projectId: o.projectId,
     title: str(o.title),
     desc: str(o.desc),
@@ -257,15 +259,15 @@ export function getTask(id: string): ITask | undefined {
 }
 
 /** 编号全站递增：TP-001、TP-002… */
-export function nextTaskCode(): string {
-  const max = listTasks().reduce((n, t) => {
+export function nextTaskCode(tasks: Pick<ITask, 'code'>[] = listTasks()): string {
+  const max = tasks.reduce((n, t) => {
     const m = /^TP-(\d+)$/.exec(t.code);
     return m ? Math.max(n, Number(m[1])) : n;
   }, 0);
   return `TP-${String(max + 1).padStart(3, '0')}`;
 }
 
-export function createTask(input: {
+interface TaskInput {
   projectId: string;
   title: string;
   desc?: string;
@@ -274,13 +276,15 @@ export function createTask(input: {
   ownerId?: string;
   startAt?: string;
   dueAt?: string;
-}): ITask | null {
+}
+
+export function buildTask(input: TaskInput, code: string): ITask | null {
   const title = input.title.trim();
   if (!title) return null;
   const now = Date.now();
   const task: ITask = {
     id: newId('task'),
-    code: nextTaskCode(),
+    code,
     projectId: input.projectId,
     title,
     desc: input.desc?.trim() || '',
@@ -294,6 +298,12 @@ export function createTask(input: {
     createdAt: now,
     updatedAt: now,
   };
+  return task;
+}
+
+export function createTask(input: TaskInput): ITask | null {
+  const task = buildTask(input, nextTaskCode());
+  if (!task) return null;
   const all = getTasks();
   saveTasks([task, ...all]);
   return task;

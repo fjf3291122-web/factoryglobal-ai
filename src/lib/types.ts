@@ -245,6 +245,7 @@ export interface IProject {
   auxiliary?: IAuxiliary;
   /** 产品资料手册：这个工厂自己的文档（目录册 / 参数表 / 证书 / 报价单），跟项目走 */
   manualDocs?: IManualDoc[];
+  productCards?: IProductCard[];
   /** 05 复盘：一周一条（F05 口径：手抄 5 个指标 + 每周复盘一次） */
   reviewWeeks?: IReviewWeek[];
   /** 05 复盘·每日记录：一天一个平台一条，周复盘自动汇总 */
@@ -413,6 +414,11 @@ export interface IReviewWeek {
   improve: string;
   /** 下一步动作：可一键转成会议待办 */
   nextAction: string;
+  reviewedAt?: number;
+  /** 项目负责人确认并保存的本周判断 */
+  judgment?: string;
+  /** 下周逐项跟踪的动作，保留原有的单条手写动作 */
+  nextWeekActions?: string[];
   createdAt: number;
   updatedAt: number;
 }
@@ -420,7 +426,58 @@ export interface IReviewWeek {
 /** 产品资料手册的一个分组 */
 export type ManualGroup = 'catalog' | 'spec' | 'cert' | 'quote';
 
-/** 产品资料手册里的一份文档：只存提取出的正文，原件留在自己电脑上 */
+export interface IProductSource {
+  docId: string;
+  filename: string;
+  location: string;
+  text: string;
+  header?: string;
+  anchor?: string;
+}
+
+export interface IProductField {
+  label: string;
+  value: string;
+  original: string;
+  sources: IProductSource[];
+  conflict?: boolean;
+  alternatives?: string[];
+  hidden?: boolean;
+  manual?: boolean;
+}
+
+export type ManualLanguage = 'zh' | 'en' | 'es';
+
+export interface PublicSpecification {
+  field: string;
+  sourceValue: string;
+  label: string;
+  value: string;
+}
+
+export interface PublicProductCopy {
+  sellingPoints: string;
+  specifications: PublicSpecification[];
+}
+
+export interface IProductCard {
+  sourceModel: string;
+  model: string;
+  discontinued?: boolean;
+  publicCopy?: Partial<Record<ManualLanguage, PublicProductCopy>>;
+  modelSource: IProductSource;
+  fields: IProductField[];
+  note: string;
+  reviewedAt?: number;
+}
+
+/** PDF 文字层中无法可靠对齐的物理行。页、行从 1 开始。 */
+export interface ManualPdfLayout {
+  reviewRows: { page: number; row: number; model?: string; header: string; lowConfidence?: boolean }[];
+  ocrPages?: { page: number; status: 'recognized' | 'reviewed' | 'empty' | 'failed' }[];
+}
+
+/** 产品资料手册的文档记录，原件由本机文件服务存放。 */
 export interface IManualDoc {
   id: string;
   /** 原文件名 */
@@ -430,10 +487,13 @@ export interface IManualDoc {
   /** 本机文件服务中的原件引用，旧项目可能没有 */
   fileId?: string;
   fileUrl?: string;
+  pdfLayout?: ManualPdfLayout;
   mimeType?: string;
   /** 解析出的类型分类，沿用 fileExtract 的口径 */
-  kind: 'pdf' | 'excel' | 'word' | 'text';
+  kind: 'pdf' | 'excel' | 'word' | 'text' | 'image';
   group: ManualGroup;
+  /** 证书有效期的最后一个本地日历日。旧资料可能未登记。 */
+  expiresOn?: string;
   /** 提取出的正文（已按 fileExtract 的 2 万字上限截断） */
   text: string;
   /** 一句话备注：哪个型号 / 哪国语言 / 给谁看 */
@@ -470,7 +530,15 @@ export interface IMeetingAction {
 export type AuxRecordOrigin = 'marketResearch' | 'auxiliary';
 
 /** 一条会议纪要或一条需求变更 */
+export interface MeetingCandidate {
+  kind: '需求' | '待办';
+  evidence: string;
+  owner: string;
+  deadline: string;
+}
+
 export interface IAuxRecord {
+  confirmedItems?: MeetingCandidate[];
   id: string;
   createdAt: number;
   /** 字段值，key 与页面字段定义一致 */
@@ -498,6 +566,8 @@ export interface ITodo {
   dueAt: string;
   /** 来源：哪次会议 / 谁提的 */
   source: string;
+  /** 周复盘转待办时的来源标识，供再次转入时识别已存在的动作 */
+  reviewActionKey?: string;
   status: TodoStatus;
   /** 备注，可空 */
   note: string;

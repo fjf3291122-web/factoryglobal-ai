@@ -1,8 +1,9 @@
+import { manualBodyText } from './manualOcrText.ts';
 // EXPORTS: MANUAL_GROUPS, MANUAL_GROUP_LABEL, listManualDocs, addManualDocs, deleteManualDoc, manualDocCounts
 import type { IManualDoc, IProject, ManualGroup } from './types';
 
 /**
- * 四个分组。按 F11 的口径：手册只放文档类，图片与视频一律进侧边栏「素材库」，
+ * 四个分组。按 F11 的口径：手册只放文档类，宣传图片与视频进侧边栏「素材库」，
  * 所以第四组不再收产品图，改成报价单 / 说明书这类也会发给客户的文档。
  */
 export const MANUAL_GROUPS: { key: ManualGroup; label: string; hint: string }[] = [
@@ -39,6 +40,44 @@ export function listManualDocs(project: IProject): IManualDoc[] {
   return project.manualDocs ?? [];
 }
 
+/** UTC 午夜仅用于两个日历日相减，避免本地夏令时造成一天不足 24 小时。 */
+function calendarStamp(value?: string): number {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return NaN;
+  const stamp = Date.parse(value + 'T00:00:00Z');
+  return Number.isFinite(stamp) && new Date(stamp).toISOString().slice(0, 10) === value ? stamp : NaN;
+}
+
+export function certificateDaysLeft(expiresOn: string | undefined, today: string): number | null {
+  const days = (calendarStamp(expiresOn) - calendarStamp(today)) / 86400000;
+  return Number.isFinite(days) ? days : null;
+}
+
+export function certificateLabel(days: number | null): string {
+  if (days === null) return '有效期待核实';
+  if (days < 0) return '已过期';
+  if (days === 0) return '今天到期';
+  return days <= 30 ? days + ' 天后到期' : '有效';
+}
+
+export function setCertificateExpiry(project: IProject, id: string, expected: string | undefined, value: string): IProject {
+  const docs = listManualDocs(project);
+  const cert = docs.find(doc => doc.id === id && doc.group === 'cert');
+  if (!cert) throw new Error('此证书已移除，请重新打开手册。');
+  if (cert.expiresOn !== expected) throw new Error('有效期已被修改，请重新打开证书核对。');
+  if (value && !Number.isFinite(calendarStamp(value))) throw new Error('请填写有效的到期日期。');
+  return { ...project, manualDocs: docs.map(doc => doc === cert ? { ...doc, expiresOn: value || undefined } : doc) };
+}
+
+export function manualSelection(project: IProject, today: string) {
+  const models = (project.productCards ?? []).filter(card => card.reviewedAt != null && !card.discontinued);
+  const certificates = listManualDocs(project).filter(doc => {
+    if (doc.group !== 'cert') return false;
+    const days = certificateDaysLeft(doc.expiresOn, today);
+    return days !== null && days >= 0;
+  });
+  return { models, certificates };
+}
+
 /** 批量入库（上传多个文件时只写一次项目，避免逐条刷新） */
 export function addManualDocs(
   project: IProject,
@@ -53,7 +92,6 @@ export function addManualDocs(
   return {
     ...project,
     manualDocs: [...created, ...listManualDocs(project)],
-    updatedAt: now,
   };
 }
 
@@ -61,7 +99,6 @@ export function deleteManualDoc(project: IProject, id: string): IProject {
   return {
     ...project,
     manualDocs: listManualDocs(project).filter((d) => d.id !== id),
-    updatedAt: Date.now(),
   };
 }
 
@@ -71,7 +108,7 @@ export function manualDocCounts(docs: IManualDoc[]): Record<ManualGroup, number>
   let chars = 0;
   for (const d of docs) {
     base[d.group] += 1;
-    chars += d.text.length;
+    chars += manualBodyText(d.text).length;
   }
   return { ...base, total: docs.length, chars };
 }
