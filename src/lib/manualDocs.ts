@@ -40,6 +40,25 @@ export function listManualDocs(project: IProject): IManualDoc[] {
   return project.manualDocs ?? [];
 }
 
+export class ManualNoteConflict extends Error {
+  current: string;
+  constructor(current: string) {
+    super('这份资料的备注已在其他页面更改，请先核对。');
+    this.current = current;
+  }
+}
+
+// expected 必须来自打开编辑框时的快照，不能随页面刷新一起更新。
+export function setManualNote(project: IProject, id: string, expected: string, draft: string): IProject {
+  const docs = listManualDocs(project);
+  const target = docs.find(doc => doc.id === id);
+  if (!target) throw new Error('这份资料已移除，请先复制草稿。');
+  const current = target.note ?? '';
+  const note = draft.trim();
+  if (current !== expected && current !== note) throw new ManualNoteConflict(current);
+  return { ...project, manualDocs: docs.map(doc => doc === target ? { ...doc, note } : doc) };
+}
+
 /** UTC 午夜仅用于两个日历日相减，避免本地夏令时造成一天不足 24 小时。 */
 function calendarStamp(value?: string): number {
   if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return NaN;

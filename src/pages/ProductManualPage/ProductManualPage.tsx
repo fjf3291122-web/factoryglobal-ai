@@ -28,6 +28,8 @@ import {
   addManualDocs,
   deleteManualDoc,
   listManualDocs,
+  ManualNoteConflict,
+  setManualNote,
   manualDocCounts,
 } from '@/lib/manualDocs';
 import type { IManualDoc, IProject, ManualGroup } from '@/lib/types';
@@ -87,6 +89,9 @@ export default function ProductManualPage() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [noteId, setNoteId] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
+  const [noteBase, setNoteBase] = useState('');
+  const [conflict, setConflict] = useState<string | null>(null);
+  const [savingNote, setSavingNote] = useState(false);
   const [query, setQuery] = useState('');
 
   useEffect(() => {
@@ -156,14 +161,22 @@ export default function ProductManualPage() {
     setBusy(false);
   };
 
-  const saveNote = (docId: string) => {
-    if (!project) return;
-    const note = noteDraft.trim();
-    apply({
-      ...project,
-      manualDocs: listManualDocs(project).map((d) => (d.id === docId ? { ...d, note } : d)),
-    });
-    setNoteId(null);
+  const saveNote = async (docId: string) => {
+    if (!project || savingNote || conflict !== null) return;
+    setSavingNote(true);
+    try {
+      const save = () => {
+        const latest = getProjectById(project.id);
+        if (!latest) throw new Error('项目已不存在，请先复制草稿。');
+        apply(setManualNote(latest, docId, noteBase, noteDraft));
+      };
+      if (navigator.locks) await navigator.locks.request('factory_oversea_product_manual', save);
+      else save();
+      setNoteId(null);
+    } catch (e) {
+      if (e instanceof ManualNoteConflict) setConflict(e.current);
+      else toast.error(e instanceof Error ? e.message : '备注保存失败');
+    } finally { setSavingNote(false); }
   };
 
   if (!project) {
@@ -176,7 +189,7 @@ export default function ProductManualPage() {
   const visibleDocs = q
     ? docs.filter(
         (d) =>
-          d.name.toLowerCase().includes(q) ||
+          d.id === noteId || d.name.toLowerCase().includes(q) ||
           d.text.toLowerCase().includes(q) ||
           d.note.toLowerCase().includes(q),
       )
@@ -328,10 +341,13 @@ export default function ProductManualPage() {
                         <button
                           type="button"
                           title="改备注"
+                          disabled={savingNote}
                           className="shrink-0 text-muted-foreground hover:text-foreground transition-colors"
                           onClick={() => {
                             setNoteId(noteId === d.id ? null : d.id);
-                            setNoteDraft(d.note);
+                            setNoteBase(d.note ?? '');
+                            setNoteDraft(d.note ?? '');
+                            setConflict(null);
                           }}
                         >
                           <Pencil className="size-3" />
@@ -351,21 +367,38 @@ export default function ProductManualPage() {
                       </div>
 
                       {noteId === d.id ? (
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <Input
                             autoFocus
+                            readOnly={savingNote}
                             value={noteDraft}
                             placeholder="文件名之外的提示：哪个型号 / 哪国语言 / 给谁看"
                             className="h-7 text-xs"
                             onChange={(e) => setNoteDraft(e.target.value)}
                             onKeyDown={(e) => {
-                              if (e.key === 'Enter') saveNote(d.id);
+                              if (e.key === 'Enter' && !e.nativeEvent.isComposing) saveNote(d.id);
                               if (e.key === 'Escape') setNoteId(null);
                             }}
                           />
-                          <Button size="sm" className="h-7 px-2 text-[11px]" onClick={() => saveNote(d.id)}>
+                          <Button size="sm" disabled={savingNote || conflict !== null} className="h-7 px-2 text-[11px]" onClick={() => saveNote(d.id)}>
                             保存
                           </Button>
+                          {conflict !== null && (
+                            <div role="alert" className="w-full rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
+                              <p className="break-words">备注已在其他页面更改，草稿尚未保存。最新备注：{conflict || '（空）'}</p>
+                              <div className="mt-2 flex flex-wrap gap-2">
+                                <Button size="sm" variant="outline" onClick={() => {
+                                  setNoteBase(conflict);
+                                  setConflict(null);
+                                }}>保留草稿，核对后再保存</Button>
+                                <Button size="sm" variant="outline" onClick={() => {
+                                  setNoteDraft(conflict);
+                                  setNoteBase(conflict);
+                                  setConflict(null);
+                                }}>采用最新备注</Button>
+                              </div>
+                            </div>
+                          )}
                         </div>
                       ) : (
                         d.note && <p className="text-[11px] text-muted-foreground break-words">备注：{d.note}</p>
