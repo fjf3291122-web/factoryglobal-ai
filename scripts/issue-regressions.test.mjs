@@ -132,21 +132,24 @@ test('手册分次保存未存档文字与已存档引用', async () => {
 
 test('询盘只采纳原文明确字段，缺失的金额和需求保持空白', async () => {
   const { inquiryDraft } = await import('../src/lib/inquiryDraft.ts');
-  const source = 'Hello from Atlas, Spain.';
-  const result = {company:'Atlas',country:'Spain',demand:'100件',amount:'100',currency:'USD',nextFollowUp:'2026-12-05',nextAction:'请确认规格'};
+  const source = 'Hello from Atlas, Spain. We met at the trade fair.';
+  const result = {company:'Atlas',country:'Spain',channel:'trade fair',demand:'100件',amount:'100',currency:'USD',nextFollowUp:'2026-12-05',nextAction:'请确认规格'};
   const draft = inquiryDraft(JSON.stringify(result),source,'2026-12-04');
-  assert.deepEqual(draft,{company:'Atlas',country:'Spain',nextFollowUp:'2026-12-05',nextAction:'请确认规格'});
+  assert.deepEqual(draft,{company:'Atlas',country:'Spain',channel:'trade fair',nextFollowUp:'2026-12-05',nextAction:'请确认规格'});
   assert.equal(inquiryDraft(JSON.stringify(result),source+' USD 100','2026-12-04').amount,100);
   assert.throws(()=>inquiryDraft('{}',source,'2026-12-04'),/日期/);
 });
 
 test('会议拆条依据、责任和期限可复核，仅确认项写入台账', async () => {
-  const { splitMeetingText, appendConfirmed } = await import('../src/lib/meetingCandidates.ts');
+  const { splitMeetingText, parseMeetingCandidates, appendConfirmed } = await import('../src/lib/meetingCandidates.ts');
   const agenda = '需要调整样品包装。请测试员甲在周五前提交包装方案。';
   const items = splitMeetingText(agenda);
   assert.deepEqual(items.map(i=>i.kind),['需求','待办']);
   assert.equal(items[1].owner,'测试员甲');
   assert.equal(items[1].deadline,'周五前');
+  const aiItems = parseMeetingCandidates(JSON.stringify([{kind:'待办',evidence:items[1].evidence,content:'提交新包装方案',owner:'测试员甲',deadline:'周五前'}]),agenda);
+  assert.equal(aiItems[0].content,'提交新包装方案');
+  assert.deepEqual(parseMeetingCandidates(JSON.stringify([{kind:'待办',evidence:'编造的句子',content:'伪造',owner:'',deadline:''}]),agenda),[]);
   const { save } = isolated('split');
   const record = {id:'m',values:{title:'包装会',agenda},files:[],confirmedItems:[items[1]]};
   const p = save(x => appendConfirmed({...x, auxiliary:{meetings:[record],changes:[]}},record,[items[1]]));
@@ -155,6 +158,21 @@ test('会议拆条依据、责任和期限可复核，仅确认项写入台账',
   assert.ok(p.auxiliary.todos[0].note.includes(items[1].evidence));
   assert.deepEqual(p.auxiliary.meetings[0].confirmedItems,[items[1]]);
   assert.equal(appendConfirmed(p,record,[items[0]]).auxiliary.changes[0].values.after,items[0].evidence);
+});
+
+test('产品手册上传先复制文件列表再清空输入框', async () => {
+  const { snapshotSelectedFiles } = await import('../src/lib/manualDocs.ts');
+  const selected = [{ name:'型号参数.txt' }];
+  let value = '型号参数.txt';
+  const input = {
+    files: selected,
+    get value() { return value; },
+    set value(next) { value = next; if (next === '') selected.length = 0; },
+  };
+  const files = snapshotSelectedFiles(input);
+  assert.equal(files.length,1);
+  assert.equal(files[0].name,'型号参数.txt');
+  assert.equal(selected.length,0);
 });
 
 test('已有线索切换阶段后筛选和交接一致，其他字段和线索不变', async () => {

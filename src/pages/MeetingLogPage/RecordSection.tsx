@@ -1,4 +1,4 @@
-import { splitMeetingText } from '@/lib/meetingCandidates';
+import { extractMeetingCandidates, splitMeetingText } from '@/lib/meetingCandidates';
 import type { MeetingCandidate } from '@/lib/types';
 import { useRef, useState, type ReactNode } from 'react';
 import {
@@ -98,6 +98,8 @@ export default function RecordSection({
   const [values, setValues] = useState<Record<string, string>>(() => defaultValues(fields));
   const [files, setFiles] = useState<IAuxFile[]>([]);
   const [busy, setBusy] = useState(false);
+  const [splitBusy, setSplitBusy] = useState(false);
+  const [splitError, setSplitError] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -230,16 +232,41 @@ export default function RecordSection({
             </div>
 
             <section className="rounded-md border p-3 space-y-2 text-xs">
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => {
+              <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" disabled={busy || splitBusy} onClick={async () => {
+                if (!source.trim()) return toast.error('请先粘贴原文或导入可提取文字的文件。');
+                setSplitBusy(true);
+                setSplitError('');
+                try {
+                  const items = await extractMeetingCandidates(source);
+                  setReview({ source, items, accepted:new Set() });
+                } catch (error) {
+                  setSplitError('AI 拆分未完成，原文仍保留；可改用本机按句拆分。' + (error instanceof Error ? error.message : ''));
+                } finally { setSplitBusy(false); }
+              }}>{splitBusy ? 'AI 拆分中…' : 'AI 拆分候选项'}</Button>
+              <Button size="sm" variant="outline" disabled={busy || splitBusy} onClick={() => {
+                setSplitError('');
                 const items = splitMeetingText(source);
                 if (!items.length) return toast.error('没有可拆分的文字。请粘贴原文，或检查文件是否已提取正文。');
                 setReview({ source, items, accepted:new Set() });
-              }}>拆分需求和待办</Button>
-              <p>本机按句拆分，无需 AI 服务。仅勾选项随记录保存。相对期限保留原文，请在待办中核对日期。</p>
+              }}>按句拆分（本机）</Button>
+              </div>
+              {splitError && <p role="alert">{splitError}</p>}
+              <p>AI 拆分后可核对原文依据、编辑候选内容、类型、负责人和期限，再逐条确认入账。服务不可用时可按句拆分。</p>
               {review && !active && <p role="alert">原文已改变，请重新拆分并核对。</p>}
               {active?.items.map((item, i) => <div key={i} className="border-t pt-2 space-y-1">
                 <p className="whitespace-pre-wrap break-words">原文依据 · {item.evidence}</p>
-                <p>负责人 {item.owner || '待确认'} · 期限 {item.deadline || '待确认'}</p>
+                <Textarea aria-label={'第' + (i + 1) + '条候选正文'} rows={2} value={item.content ?? item.evidence} onChange={e => {
+                  setReview({ ...active, items:active.items.map((v,j) => i === j ? { ...v, content:e.target.value } : v) });
+                }} />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <Input aria-label={'第' + (i + 1) + '条负责人'} placeholder="负责人（原文未提及时留空）" value={item.owner} onChange={e => {
+                    setReview({ ...active, items:active.items.map((v,j) => i === j ? { ...v, owner:e.target.value } : v) });
+                  }} />
+                  <Input aria-label={'第' + (i + 1) + '条期限'} placeholder="期限（原文未提及时留空）" value={item.deadline} onChange={e => {
+                    setReview({ ...active, items:active.items.map((v,j) => i === j ? { ...v, deadline:e.target.value } : v) });
+                  }} />
+                </div>
                 <select aria-label={'第' + (i + 1) + '条类型'} value={item.kind} onChange={e => {
                   const kind = e.target.value === '待办' ? '待办' : '需求';
                   setReview({ ...active, items:active.items.map((v,j) => i === j ? { ...v, kind } : v) });

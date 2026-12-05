@@ -40,6 +40,13 @@ export function listManualDocs(project: IProject): IManualDoc[] {
   return project.manualDocs ?? [];
 }
 
+/** Snapshot the live FileList before clearing its input element. */
+export function snapshotSelectedFiles(input: HTMLInputElement): File[] {
+  const files = Array.from(input.files ?? []);
+  input.value = '';
+  return files;
+}
+
 export class ManualNoteConflict extends Error {
   current: string;
   constructor(current: string) {

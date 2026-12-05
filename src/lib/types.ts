@@ -533,6 +533,7 @@ export type AuxRecordOrigin = 'marketResearch' | 'auxiliary';
 export interface MeetingCandidate {
   kind: '需求' | '待办';
   evidence: string;
+  content?: string;
   owner: string;
   deadline: string;
 }
