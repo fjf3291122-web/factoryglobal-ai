@@ -131,13 +131,32 @@ test('手册分次保存未存档文字与已存档引用', async () => {
 });
 
 test('询盘只采纳原文明确字段，缺失的金额和需求保持空白', async () => {
-  const { inquiryDraft } = await import('../src/lib/inquiryDraft.ts');
+  const { inquiryDraft, inquiryPrompt } = await import('../src/lib/inquiryDraft.ts');
   const source = 'Hello from Atlas, Spain. We met at the trade fair.';
-  const result = {company:'Atlas',country:'Spain',channel:'trade fair',demand:'100件',amount:'100',currency:'USD',nextFollowUp:'2026-12-05',nextAction:'请确认规格'};
-  const draft = inquiryDraft(JSON.stringify(result),source,'2026-12-04');
-  assert.deepEqual(draft,{company:'Atlas',country:'Spain',channel:'trade fair',nextFollowUp:'2026-12-05',nextAction:'请确认规格'});
-  assert.equal(inquiryDraft(JSON.stringify(result),source+' USD 100','2026-12-04').amount,100);
+  const template = {id:'reply-1',audience:'海外客户',scene:'询盘回复',zh:'感谢你的展会咨询',variants:{v_en_formal:'MARKER-A Thank you for visiting our booth.'}};
+  const result = {company:'Atlas',country:'Spain',channel:'trade fair',demand:'100件',amount:'100',currency:'USD',nextFollowUp:'2026-12-05',nextTemplateId:'reply-1',nextTemplateVariant:'v_en_formal',nextAction:'不可信的模型自由发挥'};
+  const templates = [template];
+  const draft = inquiryDraft(JSON.stringify(result),source,'2026-12-04',templates);
+  assert.deepEqual(draft,{company:'Atlas',country:'Spain',channel:'trade fair',nextFollowUp:'2026-12-05',nextAction:'MARKER-A Thank you for visiting our booth.'});
+  assert.equal(inquiryDraft(JSON.stringify(result),source+' USD 100','2026-12-04',templates).amount,100);
+  assert.equal(inquiryDraft(JSON.stringify(result),source,'2026-12-04',[]).nextAction,undefined);
+  assert.ok(inquiryPrompt(source,'2026-12-04',templates).includes('MARKER-A'));
   assert.throws(()=>inquiryDraft('{}',source,'2026-12-04'),/日期/);
+});
+
+test('询盘只选择海外客户询盘回复模板并读取编辑后的内容', async () => {
+  const { selectInquiryReplyTemplates } = await import('../src/lib/inquiryTemplates.ts');
+  const items = [
+    {id:'ok',section:'scripts',fields:{audience:'海外客户',scene:'展会询盘回复',zh:'问候',v_en_formal:'MARKER-A'},createdAt:1,updatedAt:1},
+    {id:'wrong-audience',section:'scripts',fields:{audience:'工厂老板',scene:'询盘回复',zh:'内部模板'},createdAt:1,updatedAt:1},
+    {id:'wrong-scene',section:'scripts',fields:{audience:'海外客户',scene:'报价跟进',zh:'报价模板'},createdAt:1,updatedAt:1},
+  ];
+  const first = selectInquiryReplyTemplates(items);
+  assert.deepEqual(first.map(x=>x.id),['ok']);
+  assert.equal(first[0].variants.v_en_formal,'MARKER-A');
+  const edited = items.map(item => item.id==='ok' ? { ...item, fields:{ ...item.fields, v_en_formal:'MARKER-B'} } : item);
+  const second = selectInquiryReplyTemplates(edited);
+  assert.equal(second[0].variants.v_en_formal,'MARKER-B');
 });
 
 test('会议拆条依据、责任和期限可复核，仅确认项写入台账', async () => {
@@ -147,6 +166,10 @@ test('会议拆条依据、责任和期限可复核，仅确认项写入台账',
   assert.deepEqual(items.map(i=>i.kind),['需求','待办']);
   assert.equal(items[1].owner,'测试员甲');
   assert.equal(items[1].deadline,'周五前');
+  const { createManualCandidate, hasGroundedCandidateEvidence } = await import('../src/lib/meetingCandidates.ts');
+  const manual = { ...createManualCandidate(), evidence:items[0].evidence, content:'补充的包装要求' };
+  assert.equal(hasGroundedCandidateEvidence(manual,agenda),true);
+  assert.equal(hasGroundedCandidateEvidence({...manual,evidence:'原文没有的要求'},agenda),false);
   const aiItems = parseMeetingCandidates(JSON.stringify([{kind:'待办',evidence:items[1].evidence,content:'提交新包装方案',owner:'测试员甲',deadline:'周五前'}]),agenda);
   assert.equal(aiItems[0].content,'提交新包装方案');
   assert.deepEqual(parseMeetingCandidates(JSON.stringify([{kind:'待办',evidence:'编造的句子',content:'伪造',owner:'',deadline:''}]),agenda),[]);
@@ -158,6 +181,9 @@ test('会议拆条依据、责任和期限可复核，仅确认项写入台账',
   assert.ok(p.auxiliary.todos[0].note.includes(items[1].evidence));
   assert.deepEqual(p.auxiliary.meetings[0].confirmedItems,[items[1]]);
   assert.equal(appendConfirmed(p,record,[items[0]]).auxiliary.changes[0].values.after,items[0].evidence);
+  const withManual = appendConfirmed(p,record,[manual]);
+  assert.equal(withManual.auxiliary.changes[0].values.after,'补充的包装要求');
+  assert.ok(withManual.auxiliary.changes[0].values.impact.includes(manual.evidence));
 });
 
 test('产品手册上传先复制文件列表再清空输入框', async () => {

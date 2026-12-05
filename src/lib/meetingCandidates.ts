@@ -32,6 +32,15 @@ export function parseMeetingCandidates(raw: string, source: string): MeetingCand
   return candidates;
 }
 
+export function createManualCandidate(): MeetingCandidate {
+  return { kind:'需求', evidence:'', content:'', owner:'', deadline:'', manual:true };
+}
+
+export function hasGroundedCandidateEvidence(item: MeetingCandidate, source: string): boolean {
+  const evidence = item.evidence.trim();
+  return Boolean(evidence && source.includes(evidence));
+}
+
 export async function extractMeetingCandidates(source: string): Promise<MeetingCandidate[]> {
   const { aiStream } = await import('./ai');
   let raw = '';

@@ -536,6 +536,7 @@ export interface MeetingCandidate {
   content?: string;
   owner: string;
   deadline: string;
+  manual?: boolean;
 }
 
 export interface IAuxRecord {

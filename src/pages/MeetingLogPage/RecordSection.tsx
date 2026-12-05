@@ -1,4 +1,4 @@
-import { extractMeetingCandidates, splitMeetingText } from '@/lib/meetingCandidates';
+import { createManualCandidate, extractMeetingCandidates, hasGroundedCandidateEvidence, splitMeetingText } from '@/lib/meetingCandidates';
 import type { MeetingCandidate } from '@/lib/types';
 import { useRef, useState, type ReactNode } from 'react';
 import {
@@ -144,7 +144,8 @@ export default function RecordSection({
       return;
     }
     const confirmed = previous?.confirmedItems ?? [];
-    const items = active?.items.filter((item, i) => active.accepted.has(i) &&
+    const items = active?.items.filter((item, i) => active.accepted.has(i) && hasGroundedCandidateEvidence(item, source) &&
+      (!item.manual || Boolean(item.content?.trim())) &&
       !confirmed.some(old => old.kind === item.kind && old.evidence === item.evidence)) ?? [];
     const saved = onSave({
       ...previous,
@@ -254,10 +255,24 @@ export default function RecordSection({
               {splitError && <p role="alert">{splitError}</p>}
               <p>AI 拆分后可核对原文依据、编辑候选内容、类型、负责人和期限，再逐条确认入账。服务不可用时可按句拆分。</p>
               {review && !active && <p role="alert">原文已改变，请重新拆分并核对。</p>}
+              {active && <Button size="sm" variant="outline" disabled={busy || splitBusy} onClick={() => {
+                setReview({ ...active, items:[...active.items, createManualCandidate()] });
+              }}>手动补充候选项</Button>}
               {active?.items.map((item, i) => <div key={i} className="border-t pt-2 space-y-1">
-                <p className="whitespace-pre-wrap break-words">原文依据 · {item.evidence}</p>
+                {item.manual ? <Textarea aria-label={'第' + (i + 1) + '条原文依据'} rows={2} placeholder="粘贴原文中的连续片段作为依据" value={item.evidence} onChange={e => {
+                  const evidence = e.target.value;
+                  const items = active.items.map((v,j) => i === j ? { ...v, evidence } : v);
+                  const accepted = new Set(active.accepted);
+                  if (!hasGroundedCandidateEvidence(items[i], source)) accepted.delete(i);
+                  setReview({ ...active, items, accepted });
+                }} /> : <p className="whitespace-pre-wrap break-words">原文依据 · {item.evidence}</p>}
+                {item.manual && !hasGroundedCandidateEvidence(item, source) && <p role="status">依据需对应输入原文中的连续片段，验证通过后才能确认。</p>}
                 <Textarea aria-label={'第' + (i + 1) + '条候选正文'} rows={2} value={item.content ?? item.evidence} onChange={e => {
-                  setReview({ ...active, items:active.items.map((v,j) => i === j ? { ...v, content:e.target.value } : v) });
+                  const content = e.target.value;
+                  const items = active.items.map((v,j) => i === j ? { ...v, content } : v);
+                  const accepted = new Set(active.accepted);
+                  if (item.manual && !content.trim()) accepted.delete(i);
+                  setReview({ ...active, items, accepted });
                 }} />
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <Input aria-label={'第' + (i + 1) + '条负责人'} placeholder="负责人（原文未提及时留空）" value={item.owner} onChange={e => {
@@ -271,7 +286,7 @@ export default function RecordSection({
                   const kind = e.target.value === '待办' ? '待办' : '需求';
                   setReview({ ...active, items:active.items.map((v,j) => i === j ? { ...v, kind } : v) });
                 }}><option>需求</option><option>待办</option></select>
-                <label className="ml-3"><input type="checkbox" checked={active.accepted.has(i)} onChange={e => {
+                <label className="ml-3"><input type="checkbox" disabled={!hasGroundedCandidateEvidence(item, source) || (item.manual && !item.content?.trim())} checked={active.accepted.has(i)} onChange={e => {
                   const accepted = new Set(active.accepted);
                   if (e.target.checked) accepted.add(i);
                   else accepted.delete(i);
