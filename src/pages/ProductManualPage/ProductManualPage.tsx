@@ -31,6 +31,7 @@ import {
   ManualNoteConflict,
   setManualNote,
   manualDocCounts,
+  snapshotSelectedFiles,
 } from '@/lib/manualDocs';
 import type { IManualDoc, IProject, ManualGroup } from '@/lib/types';
 
@@ -110,14 +111,14 @@ export default function ProductManualPage() {
     setProject(next);
   };
 
-  const upload = async (group: ManualGroup, files: FileList | null) => {
+  const upload = async (group: ManualGroup, files: File[]) => {
     if (!project || !files?.length) return;
     setBusy(true);
     const accepted: Omit<IManualDoc, 'id' | 'createdAt'>[] = [];
     const skipped: string[] = [];
     const failed: string[] = [];
     const storageFailed: string[] = [];
-    for (const f of Array.from(files)) {
+    for (const f of files) {
       try {
         const ex = await extractFileContent(f);
         if (ex.kind === 'image' || ex.kind === 'unsupported') {
@@ -305,8 +306,7 @@ export default function ProductManualPage() {
                         className="hidden"
                         disabled={busy}
                         onChange={(e) => {
-                          const files = e.target.files;
-                          e.target.value = '';
+                          const files = snapshotSelectedFiles(e.currentTarget);
                           void upload(g.key, files);
                         }}
                       />
